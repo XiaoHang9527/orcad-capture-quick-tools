@@ -1324,7 +1324,95 @@ internal static class OrCADWheelZoom
             if ((id == unchecked((uint)-4) || id == unchecked((uint)-3) || id == 0) && !order.Contains(id)) order.Add(id);
         return order.ToArray();
     }
-    internal static int SignalsLookupPause(long elapsed) { return elapsed < 150 ? 10 : 30; }
+    internal static int SignalsLookupPause(long elapsed) { return elapsed < 50 ? 1 : elapsed < 150 ? 10 : 30; }
+
+    // MSAA needs a visible popup. Cover its expected footprint with the
+    // pre-click pixels on a separate UI thread, even if Capture stalls in COM.
+    sealed class SignalsCover : Form
+    {
+        protected override bool ShowWithoutActivation { get { return true; } }
+        protected override CreateParams CreateParams {
+            get {
+                CreateParams parameters = base.CreateParams;
+                // WS_EX_NOACTIVATE | TOOLWINDOW | TRANSPARENT | LAYERED
+                parameters.ExStyle |= 0x080800A0;
+                return parameters;
+            }
+        }
+    }
+
+    internal static System.Drawing.Rectangle SignalsCoverBounds(System.Drawing.Rectangle screen,
+        int x, int y, int dpi)
+    {
+        int width = 360 * dpi / 96, height = 800 * dpi / 96;
+        return System.Drawing.Rectangle.Intersect(screen,
+            new System.Drawing.Rectangle(x-width, y-height, width*2, height*2));
+    }
+
+    sealed class SignalsPreview : IDisposable
+    {
+        volatile bool stopped, ready;
+        readonly object startup = new object();
+
+        internal bool Start(POINT point, IntPtr foreground)
+        {
+            var thread = new Thread(delegate() {
+                try {
+                    var location = new System.Drawing.Point(point.X, point.Y);
+                    var screen = Screen.FromPoint(location).Bounds;
+                    using (var cover = new SignalsCover()) {
+                        cover.FormBorderStyle = FormBorderStyle.None;
+                        cover.ShowInTaskbar = false;
+                        cover.StartPosition = FormStartPosition.Manual;
+                        cover.AutoScaleMode = AutoScaleMode.None;
+                        cover.Location = location;
+                        int dpi;
+                        using (var graphics = cover.CreateGraphics()) dpi = (int)graphics.DpiX;
+                        var bounds = SignalsCoverBounds(screen, point.X, point.Y, dpi);
+                        if (stopped || GetForegroundWindow() != foreground) return;
+                        using (var pixels = new System.Drawing.Bitmap(bounds.Width, bounds.Height))
+                        using (var timer = new System.Windows.Forms.Timer()) {
+                            using (var graphics = System.Drawing.Graphics.FromImage(pixels))
+                                graphics.CopyFromScreen(bounds.Location, System.Drawing.Point.Empty, bounds.Size);
+                            cover.Bounds = bounds;
+                            cover.BackgroundImageLayout = ImageLayout.None;
+                            cover.BackgroundImage = pixels;
+                            cover.Opacity = 0.997;
+                            cover.TopMost = true;
+                            var lifetime = Stopwatch.StartNew();
+                            timer.Interval = 10;
+                            timer.Tick += delegate {
+                                if (stopped || lifetime.ElapsedMilliseconds >= 350 || GetForegroundWindow() != foreground)
+                                    cover.Close();
+                            };
+                            if (stopped || GetForegroundWindow() != foreground) return;
+                            cover.Show();
+                            cover.Update();
+                            lock (startup) {
+                                if (stopped) return;
+                                ready = true;
+                                Monitor.Pulse(startup);
+                            }
+                            timer.Start();
+                            Application.Run(cover);
+                        }
+                    }
+                } catch (Exception ex) { Log("Signals cover skipped: " + ex.Message); }
+                finally { lock (startup) { Monitor.Pulse(startup); } }
+            });
+            thread.IsBackground = true;
+            thread.SetApartmentState(ApartmentState.STA);
+            lock (startup) {
+                thread.Start();
+                // Allow the first WinForms initialization on cold start.
+                Monitor.Wait(startup, 250);
+                if (!ready) stopped = true;
+                return ready;
+            }
+        }
+
+        public void Dispose() { stopped = true; }
+    }
 
     static SignalsAccessibleItem FindSignalsAccessible(List<IntPtr> candidates, Stopwatch request)
     {
@@ -1359,6 +1447,7 @@ internal static class OrCADWheelZoom
         var discovered = new HashSet<IntPtr>();
         bool invoked = false;
         SignalsGestureObserver input = null;
+        var preview = new SignalsPreview();
         var total = Stopwatch.StartNew();
         try {
             Log("Signals request started: " + Version + "; Capture pid=" + capturePid);
@@ -1384,11 +1473,17 @@ internal static class OrCADWheelZoom
             int openingCheckpoint = input.State.Generation;
             Log("Signals gesture observer ready=" + input.Ready);
             uint inserted, cleanup;
+            bool covered = preview.Start(point, foreground);
+            POINT beforeClick;
+            if (GetForegroundWindow() != foreground || !GetPhysicalCursorPos(out beforeClick)
+                || beforeClick.X != point.X || beforeClick.Y != point.Y || GetAsyncKeyState(0x1B) < 0
+                || (input.Ready && !input.State.Unchanged(openingCheckpoint)))
+                throw new InvalidOperationException("Pointer or input changed before Signals popup");
             if (requestValid != null && !requestValid()) throw new InvalidOperationException("Signals request expired or cancelled before popup");
             if (!ReplayRightClick(delegate(NativeInput[] inputs) {
                 return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(NativeInput)));
             }, out inserted, out cleanup)) throw new InvalidOperationException("Native right click failed: " + inserted);
-            Log("Timing: before-popup=" + total.ElapsedMilliseconds + " ms");
+            Log("Timing: before-popup=" + total.ElapsedMilliseconds + " ms; cover=" + covered);
             wait.Restart(); SignalsAccessibleItem item = null;
             while (wait.ElapsedMilliseconds < 3000) {
                 POINT current;
@@ -1449,6 +1544,7 @@ internal static class OrCADWheelZoom
             Log("Signals menu action returned; native pane result not verified");
             Log("Timing: action-return=" + total.ElapsedMilliseconds + " ms");
             SignalsCleanupResult cleanupResult = CompleteSignalsPopup(popupTicket, foreground, view);
+            preview.Dispose();
             Log("Timing: helper-total=" + total.ElapsedMilliseconds + " ms");
             WriteSignalsResult(resultPath, cleanupResult == SignalsCleanupResult.StillOpen
                 ? "signals-invoked-menu-open" : "signals-invoked"); return 0;
@@ -1457,6 +1553,7 @@ internal static class OrCADWheelZoom
             try {WriteSignalsResult(resultPath, "error: " + ex.Message);} catch {}
             return 1;
         } finally {
+            preview.Dispose();
             // Dismiss only newly-created, Capture-owned visible windows, never
             // inject Escape into the user's drawing or another application's UI.
             if (!invoked && GetForegroundWindow() == foreground) foreach (IntPtr window in discovered) {
@@ -1626,9 +1723,58 @@ internal static class OrCADWheelZoom
         return result;
     }
 
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    static extern int GetWindowText(IntPtr window, StringBuilder title, int size);
+    [DllImport("user32.dll", EntryPoint="SetWindowLongPtrW", SetLastError=true)]
+    static extern IntPtr SetOwner64(IntPtr window, int field, IntPtr owner);
+    [DllImport("user32.dll", EntryPoint="SetWindowLongW", SetLastError=true)]
+    static extern int SetOwner32(IntPtr window, int field, int owner);
+
+    // Only own this plugin's modeless Tk window, and only within one Capture
+    // process. Windows keeps an owned popup above its owner without activation.
+    static int OwnNavigator(string handle)
+    {
+        const int OwnerField = -8; // GWLP_HWNDPARENT on a top-level window
+        const uint Owner = 4; // GW_OWNER
+        logPath = Path.Combine(Path.GetTempPath(), "OrCADNetNavigator.log");
+        try {
+            long value;
+            if (!long.TryParse(handle, out value) || value == 0) return 2;
+            using (var target = Process.GetProcessById(capturePid)) {
+                if (!target.ProcessName.Equals("Capture", StringComparison.OrdinalIgnoreCase)) return 2;
+            }
+            IntPtr popup = GetAncestor(new IntPtr(value), 2);
+            uint pid;
+            uint thread = GetWindowThreadProcessId(popup, out pid);
+            if (pid != capturePid || ClassOf(popup) != "TkTopLevel") return 2;
+            var title = new StringBuilder(128);
+            GetWindowText(popup, title, title.Capacity);
+            if (!title.ToString().StartsWith("\u7F51\u7EDC\u5BFC\u822A  \u00B7  ", StringComparison.Ordinal)) return 2;
+            IntPtr frame = IntPtr.Zero;
+            EnumWindows(delegate(IntPtr candidate, IntPtr ignored) {
+                uint candidatePid;
+                uint candidateThread = GetWindowThreadProcessId(candidate, out candidatePid);
+                if (candidatePid != capturePid || !IsWindowVisible(candidate) || ClassOf(candidate) != "OrCaptureFrame") return true;
+                frame = candidate;
+                return candidateThread != thread;
+            }, IntPtr.Zero);
+            if (frame == IntPtr.Zero || GetWindowThreadProcessId(popup, out pid) != thread || pid != capturePid) return 1;
+            IntPtr previous = GetWindow(popup, Owner);
+            if (previous != IntPtr.Zero) return previous == frame ? 0 : 1;
+            if (IntPtr.Size == 8) SetOwner64(popup, OwnerField, frame);
+            else SetOwner32(popup, OwnerField, frame.ToInt32());
+            int error = Marshal.GetLastWin32Error();
+            bool attached = GetWindow(popup, Owner) == frame;
+            Log("Navigator pid=" + capturePid + " owner verified=" + attached + (attached ? "" : " error=" + error));
+            return attached ? 0 : 1;
+        } catch (Exception ex) { Log("Navigator owner: " + ex.Message); return 1; }
+    }
+
     [STAThread] static int Main(string[] args)
     {
         if (args.Length < 2 || !Int32.TryParse(args[1], out capturePid)) return 2;
+        if (args[0] == "--own-navigator" && args.Length == 3) return OwnNavigator(args[2]);
         if (args[0] == "--signals-context" && args.Length == 3) return RunSignalsContext(Path.GetFullPath(args[2]));
         if (args[0] == "--signals-server" && args.Length == 3) return RunSignalsServer(Path.GetFullPath(args[2]));
         string name = "Local\\OrCADQuickToolsWheel_" + capturePid;

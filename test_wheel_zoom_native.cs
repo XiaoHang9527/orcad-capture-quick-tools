@@ -83,7 +83,11 @@ internal static class WheelNativeTests
         Equal(OrCADWheelZoom.SignalsRequestName("request--123.result.request"),true,"Tcl signed clock token");
         foreach (string bad in new string[] {"request-.result.request","../request-1.result.request","request-1.exe.request","request-x.result.request","request-1.result.request-writing"})
             Equal(OrCADWheelZoom.SignalsRequestName(bad),false,"invalid request name");
-        Equal(OrCADWheelZoom.SignalsLookupPause(0),10,"fast initial lookup retry");
+        Equal(OrCADWheelZoom.SignalsLookupPause(0),1,"fast initial lookup retry");
+        Equal(OrCADWheelZoom.SignalsLookupPause(50),10,"normal lookup retry");
+        var leftScreen = new System.Drawing.Rectangle(-1920,0,1920,1080);
+        Equal(OrCADWheelZoom.SignalsCoverBounds(leftScreen,-10,50,144),
+            new System.Drawing.Rectangle(-550,0,550,1080),"cover clipped to negative-coordinate monitor");
         Equal(OrCADWheelZoom.SignalsLookupPause(150),30,"bounded slower fallback retry");
         uint[] order = OrCADWheelZoom.SignalsObjectOrder(unchecked((uint)-3));
         Equal(order.Length,3,"cached object category never removes fallback");

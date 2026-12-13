@@ -1,13 +1,13 @@
 # 最新双文件安装包
 
-当前版本为 **2026.11.18**。本目录提供本版安装包与校验值。
+当前版本为 **v0.26.0（2026.12.13）**。本目录提供本版安装包与校验值。
 
-[下载 OrCADQuickTools-2026.11.18-runtime.zip](OrCADQuickTools-2026.11.18-runtime.zip?raw=true)
+[下载 OrCADQuickTools-2026.12.13-runtime.zip](OrCADQuickTools-2026.12.13-runtime.zip?raw=true)
 
 压缩包内仅有两个文件：
 
 - `OrCADQuickTools.tcl`：12 个快捷键、精简中文帮助、参数预览和全部导出/编辑模块；全设计导出 0.1.2、跨页切换 0.2.5。
-- `OrCADWheelZoom.exe` 提供滚轮、右键平移及 Signals 辅助，文件版本 `0.23.0.0`。
+- `OrCADWheelZoom.exe` 提供滚轮、右键平移及独立导航窗口关联，文件版本 `0.25.3.0`。
 
 公开版只配置通用属性，不含组织专用属性名、实际工程、BOM、日志、截图、备份或测试脚本。本机专用配置请另行保管。
 
@@ -16,7 +16,7 @@
 1. 保存设计并关闭 Capture，备份原工具及本机自定义配置。
 2. 将两个文件放入**实际运行版本**的 `tools\capture\tclscripts\capAutoLoad`，不要放到另一套 16.6/17.4 路径。
 3. 移出本工具旧独立模块、重命名备份；勿删除 Capture 自带脚本，也不要把 src/source/test 文件放进自动加载目录。
-4. 两文件配套更新后重启，按 Alt+F1 核对。全设计导出为 **Alt+Shift+F6**，所选器件导出仍为 Alt+F6。
+4. 两文件配套更新后重启，按 Alt+F1 核对版本。单选导线后按 **Alt+S** 打开独立网络导航。全设计导出为 **Alt+Shift+F6**，所选器件导出仍为 Alt+F6。
 
 如果全设计导出报 WriteWorkbook 参数数量错误，在 Capture 中执行：
 
@@ -28,7 +28,7 @@ puts [info args ::OrCADPinNetXlsx::WriteWorkbook]
 
 ## SHA-256
 
-打包脚本自动生成 [安装 ZIP 校验值](OrCADQuickTools-2026.11.18-runtime.zip.sha256) 和 [解压后两个文件的校验值](OrCADQuickTools-2026.11.18-files.sha256)。
+打包脚本自动生成 [安装 ZIP 校验值](OrCADQuickTools-2026.12.13-runtime.zip.sha256) 和 [解压后两个文件的校验值](OrCADQuickTools-2026.12.13-files.sha256)。
 
 ## 验证范围
 

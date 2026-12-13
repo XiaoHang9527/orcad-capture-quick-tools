@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param([switch]$Check, [switch]$ListModules, [switch]$PrintVersion)
 $ErrorActionPreference = 'Stop'
-$releaseVersion = '2026.11.18'
+$releaseVersion = '2026.12.13'
+$quickToolsVersion = '0.26.0'
 if ($PrintVersion) { $releaseVersion; return }
 $modules = @(
     @{ File = 'OrCADQuickTools.core.tcl'; Title = '01 CORE / ACTION REGISTRY / EDITING OPERATIONS / HELP' },
@@ -11,6 +12,7 @@ $modules = @(
     @{ File = 'OrCADWheelZoom.tcl'; Title = '04 MOUSE NAVIGATION CONTROLLER' },
     @{ File = 'OrCADPartPreview.tcl'; Title = '05 READ-ONLY PART CLICK PREVIEW / CONFIGURABLE FIELDS' },
     @{ File = 'OrCADDesignPinNetExport.tcl'; Title = '06 ALL-DESIGN PIN-NET EXPORT' }
+    @{ File = 'OrCADNetNavigator.tcl'; Title = '07 SCHEMATIC NET NAVIGATOR' }
 )
 if ($ListModules) { $modules | ForEach-Object { 'src/' + $_.File }; return }
 $manifestPath = Join-Path $PSScriptRoot 'OrCADWheelZoom.manifest'
@@ -22,13 +24,16 @@ $bundle = [System.Text.StringBuilder]::new()
 [void]$bundle.AppendLine('#')
 [void]$bundle.AppendLine('# MODULE INDEX:')
 foreach ($module in $modules) { [void]$bundle.AppendLine('#   ' + $module.Title) }
-[void]$bundle.AppendLine('#   07 INITIALIZATION (runs only after all modules are defined)')
+[void]$bundle.AppendLine('#   08 INITIALIZATION (runs only after all modules are defined)')
 [void]$bundle.AppendLine('#')
 [void]$bundle.AppendLine('# EXTENDING: implement a namespaced command and add one six-field record')
 [void]$bundle.AppendLine('# to ::OrCADQuickTools::ActionDefinitions near the top of module 01.')
 [void]$bundle.AppendLine('# Registration, menu and help share that registry. Duplicate keys are rejected.')
 [void]$bundle.AppendLine('# Prefer editing src modules and rebuilding with build_tcl_bundle.ps1.')
 [void]$bundle.AppendLine('# If editing this published file directly, sync edits into src before rebuilding.')
+[void]$bundle.AppendLine('')
+[void]$bundle.AppendLine("namespace eval ::QuickToolsHelp { variable ReleaseVersion $releaseVersion }")
+[void]$bundle.AppendLine("namespace eval ::QuickToolsHelp { variable ToolsVersion $quickToolsVersion }")
 [void]$bundle.AppendLine('')
 
 foreach ($module in $modules) {
@@ -48,7 +53,7 @@ foreach ($module in $modules) {
     [void]$bundle.AppendLine('')
 }
 [void]$bundle.AppendLine('# ============================================================================')
-[void]$bundle.AppendLine('# 07 INITIALIZATION - keep this after ALL module definitions.')
+[void]$bundle.AppendLine('# 08 INITIALIZATION - keep this after ALL module definitions.')
 [void]$bundle.AppendLine('# ============================================================================')
 [void]$bundle.AppendLine('::OrCADQuickTools::Initialize')
 $outputPath = Join-Path $PSScriptRoot 'OrCADQuickTools.tcl'

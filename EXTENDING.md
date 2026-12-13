@@ -4,7 +4,7 @@
 
 运行时只有两个文件：`OrCADQuickTools.tcl` 和 `OrCADWheelZoom.exe`，同目录安装。
 
-合并后的 Tcl 是可读的明文源码，不使用加密、压缩或运行时解包。文件顶部有模块目录；正文依次为核心操作/快捷键配置、XLSX 导出、跨页图形替换、鼠标导航控制、只读单击参数预览、全设计 PIN—网络采集；最后统一初始化。各模块有 BEGIN / END 分隔标记，功能函数继续使用各自的命名空间。
+合并后的 Tcl 是可读的明文源码，不使用加密、压缩或运行时解包。文件顶部有模块目录；正文依次为核心操作/快捷键配置、XLSX 导出、跨页图形替换、鼠标导航控制、只读单击参数预览、全设计 PIN—网络采集、独立网络导航；最后统一初始化。各模块有 BEGIN / END 分隔标记，功能函数继续使用各自的命名空间。
 
 开发源码保存在 `src`：
 
@@ -16,6 +16,7 @@
 | `src/OrCADWheelZoom.tcl` | 鼠标导航控制 |
 | `src/OrCADPartPreview.tcl` | 单击器件的只读参数显示、字段配置及菜单开关 |
 | `src/OrCADDesignPinNetExport.tcl` | 当前 DSN 全部页面的 PIN—网络表采集与保存 |
+| `src/OrCADNetNavigator.tcl` | 独立网络导航、筛选与跨页定位 |
 
 开发时优先修改 `src`，再执行 `build_tcl_bundle.ps1` 生成根目录的 `OrCADQuickTools.tcl`。生成文件也能直接修改，但下次构建会覆盖它：直接修改后必须同步回相应 `src` 模块。
 

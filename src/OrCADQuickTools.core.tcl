@@ -10,7 +10,7 @@
 # Alt+F9: reannotate all pages by position using existing page numbers.
 # Alt+F10: reset Page Number and Page Count only.
 # Alt+R: move selected misplaced references into the current page range.
-# Alt+S: open native Signals navigation for one selected scalar wire.
+# Alt+S: list connected pins and off-page connectors directly from Capture.
 
 package require Tcl 8.4
 set ::QuickToolsDboLoadFailed [catch {package require DboTclWriteBasic 16.3.0} ::QuickToolsDboLoadResult]
@@ -192,13 +192,13 @@ proc ::OrCADQuickTools::ActionDefinitions {} {
         [list "Fix Selected Part References To Current Page" "Alt+R" \
             "\u4FEE\u6B63\u6240\u9009\u65B0\u589E\u5668\u4EF6\u4F4D\u53F7\u5230\u5F53\u524D\u9875\u53F7\u6BB5" \
             "::PageReferenceFix::Enabler" "::PageReferenceFix::Run" "Schematic"] \
-        [list "Navigate Selected Net Signals" "Alt+S" \
-            "\u6253\u5F00\u6240\u9009\u7F51\u7EDC\u7684 Signals \u5BFC\u822A" \
-            "::SignalsNavigation::Enabler" "::SignalsNavigation::Run" "Schematic"]]
+        [list "Navigate Schematic Net Connections" "Alt+S" \
+            "\u72EC\u7ACB\u7F51\u7EDC\u5BFC\u822A\uFF08\u5F15\u811A\u548C\u8DE8\u9875\u8FDE\u63A5\u7B26\uFF09" \
+            "::SignalsNavigation::Enabler" "::NetNavigator::Run" "Schematic"]]
 }
 
 # -----------------------------------------------------------------------------
-# Native Signals navigation (Capture 16.6 ID_FOLLOW_SIGNAL / 14844).
+# Shared wire selection and legacy Signals controller (not registered).
 # The companion opens the REAL RMB menu and invokes its accessible Signals item.
 # Do not dispatch 14844 after the helper: that would run the action twice.
 # A returned menu action is NOT a readback of the Signals result pane.
@@ -1976,8 +1976,8 @@ proc ::SelectedPinNetExport::Execute {} {
 
 namespace eval ::QuickToolsHelp {
     variable MenuName "\u5FEB\u6377\u5DE5\u5177"
-    variable AuthorName "\u5C0F\u822A"
-    variable AuthorWeChat "XiaoHang_Sky"
+    variable ReleaseVersion
+    variable Repository "https://github.com/XiaoHang9527/orcad-capture-quick-tools"
 }
 
 proc ::QuickToolsHelp::Enabler {} {
@@ -1993,8 +1993,6 @@ proc ::QuickToolsHelp::ShortcutItems {} {
 }
 
 proc ::QuickToolsHelp::ShortcutText {} {
-    variable AuthorName
-    variable AuthorWeChat
     set lText ""
     set lItems [::QuickToolsHelp::ShortcutItems]
     foreach lItem $lItems {
@@ -2014,13 +2012,142 @@ proc ::QuickToolsHelp::ShortcutText {} {
     }
     append lText "\n\n\u9F20\u6807\u6EDA\u8F6E\uFF1A\u7ED8\u56FE\u533A\u76F4\u63A5\u7F29\u653E\uFF08\u65E0\u9700 Ctrl\uFF09\n\u6309\u4F4F\u53F3\u952E\u62D6\u52A8\uFF1A\u753B\u5E03\u8DDF\u968F\u9F20\u6807\u79FB\u52A8\uFF0C\u677E\u5F00\u505C\u6B62\nAccessories > \u5FEB\u6377\u5DE5\u5177 > \u9F20\u6807\u5BFC\u822A\u5F00\u5173"
     append lText "\n\n\u5355\u51FB\u5668\u4EF6\uFF1A\u65E5\u5FD7\u663E\u793A\u53C2\u6570\u3002\nAccessories > \u5FEB\u6377\u5DE5\u5177 > \u5355\u51FB\u5668\u4EF6\u53C2\u6570\u9884\u89C8\u5F00\u5173"
-    append lText "\n\n\u4F5C\u8005\uFF1A$AuthorName\n\u8054\u7CFB\u65B9\u5F0F\uFF08VX\uFF09\uFF1A$AuthorWeChat"
     return $lText
 }
 
+proc ::QuickToolsHelp::OpenRepository {} {
+    variable Repository
+    if {[catch {exec rundll32.exe url.dll,FileProtocolHandler $Repository &} message]} {
+        tk_messageBox -type ok -icon error -message $message
+    }
+}
+
+proc ::QuickToolsHelp::BuildWindow {w version} {
+    variable Repository
+    set font {{Microsoft YaHei UI} 10}
+    set keyFont {{Segoe UI} 10 bold}
+    set pad [font measure $font "   "]
+    set height [font metrics $font -linespace]
+    set gap [expr {1 + $height / 14}]
+    toplevel $w -background white
+    wm withdraw $w
+    wm title $w "OrCAD \u5FEB\u6377\u5DE5\u5177"
+    # Capture can hide its Tk root. A transient of a hidden root can stay hidden.
+    if {[winfo viewable .]} {wm transient $w .}
+
+    set view $w.view
+    canvas $view -background white -highlightthickness 0 -yscrollincrement $height
+    set body $view.body
+    frame $body -background white -padx $pad -pady $pad
+    $view create window 0 0 -anchor nw -window $body
+    grid columnconfigure $body 1 -weight 1
+    set row 0
+    foreach item [ShortcutItems] {
+        set key [lindex $item 0]
+        set action [lindex $item 2]
+        set keys($action) $key
+        label $body.key$row -text $key -font $keyFont -fg #1659a3 -bg white
+        label $body.action$row -text [lindex $item 1] -font $font -fg #202936 -bg white
+        grid $body.key$row -row $row -column 0 -sticky w -padx [list 0 $pad] -pady $gap
+        grid $body.action$row -row $row -column 1 -sticky w
+        incr row
+    }
+    if {[info exists keys(::PageAutoAnnotate::RunPageNumbers)] && [info exists keys(::PageAutoAnnotate::RunAll)]} {
+        set order "$keys(::PageAutoAnnotate::RunPageNumbers)  \u2192  $keys(::PageAutoAnnotate::RunAll)"
+        label $body.order -text "\u540C\u65F6\u91CD\u6392\u9875\u7801\u548C\u4F4D\u53F7    $order" -font $font \
+            -anchor w -fg #17497c -bg #edf5ff -padx $pad -pady [expr {2*$gap}]
+        grid $body.order -row $row -columnspan 2 -sticky ew -pady $pad
+        incr row
+    }
+    foreach {gesture description} {
+        \u9F20\u6807\u6EDA\u8F6E "\u76F4\u63A5\u7F29\u653E\u7ED8\u56FE\u533A\uFF08\u65E0\u9700 Ctrl\uFF09"
+        \u6309\u4F4F\u53F3\u952E\u62D6\u52A8 "\u5E73\u79FB\u753B\u5E03\uFF0C\u677E\u5F00\u505C\u6B62"
+        \u5355\u51FB\u5668\u4EF6 "\u5728\u65E5\u5FD7\u7A97\u53E3\u663E\u793A\u5668\u4EF6\u53C2\u6570"
+    } {
+        label $body.key$row -text $gesture -font $font -fg #1659a3 -bg white
+        label $body.action$row -text $description -font $font -fg #202936 -bg white
+        grid $body.key$row -row $row -column 0 -sticky w -padx [list 0 $pad] -pady $gap
+        grid $body.action$row -row $row -column 1 -sticky w
+        incr row
+    }
+    label $body.settings -text "Accessories > \u5FEB\u6377\u5DE5\u5177    \u53EF\u5F00\u5173\u9F20\u6807\u5BFC\u822A\u548C\u5668\u4EF6\u53C2\u6570\u9884\u89C8" \
+        -font {{Microsoft YaHei UI} 9} -bg white -fg #526175
+    grid $body.settings -row $row -columnspan 2 -sticky w -pady [list $gap 0]
+
+    set bar $w.bar
+    frame $bar -bg #f4f6f9 -padx $pad -pady $pad
+    label $bar.link -text $Repository -bg #f4f6f9 -fg #1659a3 -cursor hand2 \
+        -font {{Segoe UI} 9 underline}
+    bind $bar.link <ButtonRelease-1> ::QuickToolsHelp::OpenRepository
+    label $bar.version -text "\u7248\u672C $version" -bg #f4f6f9 -fg #526175 -font $font
+    button $bar.visit -text "\u8BBF\u95EE\u9879\u76EE" -command ::QuickToolsHelp::OpenRepository \
+        -font $font -bg #1659a3 -fg white -activebackground #124a8b -activeforeground white
+    button $bar.close -text "\u5173\u95ED" -command [list destroy $w] -font $font -bg white
+    foreach button [list $bar.visit $bar.close] {
+        $button configure -width 10 -relief flat -pady [expr {2*$gap}] -cursor hand2
+    }
+    grid $bar.link -row 0 -columnspan 3 -sticky w -pady [list 0 $pad]
+    grid $bar.version -row 1 -column 0 -sticky w
+    grid $bar.visit -row 1 -column 1 -padx [list $pad $pad]
+    grid $bar.close -row 1 -column 2
+    grid columnconfigure $bar 0 -weight 1
+    pack $bar -side bottom -fill x
+
+    # Let Tk measure the actual columns and footer, including Windows DPI.
+    update idletasks
+    set width [winfo reqwidth $body]
+    if {[winfo reqwidth $bar] > $width} {set width [winfo reqwidth $bar]}
+    set contentHeight [winfo reqheight $body]
+    set available [expr {[winfo screenheight $w] - [winfo reqheight $bar] - 6*$height}]
+    $view configure -width $width -height [expr {$available < $contentHeight ? $available : $contentHeight}] \
+        -scrollregion [list 0 0 $width $contentHeight]
+    if {$contentHeight > $available} {
+        scrollbar $w.scroll -command [list $view yview]
+        $view configure -yscrollcommand [list $w.scroll set]
+        pack $w.scroll -side right -fill y
+        bind $w <MouseWheel> { .orcadQuickToolsHelp.view yview scroll [expr {%D > 0 ? -3 : 3}] units }
+        bind $w <Prior> [list $view yview scroll -1 pages]
+        bind $w <Next> [list $view yview scroll 1 pages]
+    }
+    pack $view -fill both -expand 1
+    bind $w <Escape> [list destroy $w]
+    bind $w <Return> {if {[winfo class %W] eq "Button"} {%W invoke}}
+    wm resizable $w 0 0
+    update idletasks
+    set x [expr {([winfo screenwidth $w]-[winfo reqwidth $w])/2}]
+    set y [expr {([winfo screenheight $w]-[winfo reqheight $w])/2}]
+    if {$x < 0} {set x 0}
+    if {$y < 0} {set y 0}
+    wm geometry $w +$x+$y
+    wm deiconify $w
+    raise $w
+    focus $bar.close
+}
+
 proc ::QuickToolsHelp::Show {args} {
-    catch {tk_messageBox -type ok -icon info -title "OrCAD \u5FEB\u6377\u5DE5\u5177" \
-        -message [::QuickToolsHelp::ShortcutText]}
+    variable ReleaseVersion
+    variable ToolsVersion
+    variable Repository
+    set w .orcadQuickToolsHelp
+    set version "\u672A\u6253\u5305"
+    if {[info exists ReleaseVersion]} {set version $ReleaseVersion}
+    if {[info exists ToolsVersion]} {set version "v$ToolsVersion  \u00B7  $version"}
+    if {[catch {
+        if {[winfo exists $w]} {
+            wm deiconify $w
+            raise $w
+            focus $w.bar.close
+        } else {
+            BuildWindow $w $version
+        }
+    } problem]} {
+        catch {destroy $w}
+        puts "Quick Tools help: $problem"
+        set message "[ShortcutText]\n\n\u7248\u672C $version\n$Repository"
+        if {[tk_dialog $w "OrCAD \u5FEB\u6377\u5DE5\u5177" $message info 1 "\u8BBF\u95EE\u9879\u76EE" "\u5173\u95ED"] eq "0"} {
+            OpenRepository
+        }
+    }
 }
 
 proc ::QuickToolsHelp::Invoke {pCommand args} {

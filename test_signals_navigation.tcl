@@ -149,7 +149,10 @@ settle
 assert {$::calls eq {{context wireA}} && [llength $::notices]==1} "Uncertain native menu action retried with 14844"
 assert {$::statuses==$::deleted} "DboState leaked"
 set items [::QuickToolsHelp::ShortcutItems]
-assert {[lindex [lindex $items end] 0] eq "Alt+S" && [lindex [lindex $items end] 2] eq "::SignalsNavigation::Run"} "Registry/menu/help action missing"
+assert {[lindex [lindex $items end] 0] eq "Alt+S" && [lindex [lindex $items end] 2] eq "::NetNavigator::Run"} "Independent navigator missing"
+foreach item $items {
+    assert {[lindex $item 0] ne "Alt+Shift+S" && [lindex $item 2] ne "::SignalsNavigation::Run"} "Legacy binding present"
+}
 puts "PASS: helper errors/timeouts and old acknowledgement rejected; no fallback 14844; DB statuses released; no design writes"
 
 set ::contextResult signals-invoked-menu-open; set ::calls {}; set ::notices {}; set ::selection wireA
