@@ -1962,7 +1962,7 @@ proc ::SelectedPinNetExport::Execute {} {
         foreach row $unitRows {lappend rows $row}
     }
     if {![llength $rows]} {error "No pins were found on the selected schematic parts."}
-    ::OrCADPinNetXlsx::WriteWorkbook $output $rows
+    ::OrCADQuickTools::PinNetXlsx::WriteWorkbook $output $rows
     catch {tk_messageBox -type ok -icon info -title "Excel Export" \
         -message "Export complete.\n\nPlaced units: [llength $parts]\nPins: [llength $rows]\nUnits with no pins: $noPins\nOther selected objects skipped: $skipped\nFile: $output"}
     puts "Pin-net export: placed-units=[llength $parts], pins=[llength $rows], zero-pin-units=$noPins, skipped=$skipped, file=$output"

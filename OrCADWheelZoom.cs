@@ -431,6 +431,16 @@ internal static class OrCADWheelZoom
         return !signalsRequest || key == 1 || key == 2 || key == 4 || key == 5 || key == 6;
     }
 
+    // During redraw Capture can miss WM_MDIGETACTIVE's deadline. For a
+    // foreground right press, Windows already identifies the active drawing
+    // when both the input focus and the front MDI child agree with the hit.
+    internal static bool FocusedPanPage(bool rightDown, bool foregroundDrawing,
+        IntPtr top, IntPtr activeWindow, IntPtr hit, IntPtr focus, IntPtr child, IntPtr frontChild)
+    {
+        return rightDown && foregroundDrawing && top != IntPtr.Zero && top == activeWindow
+            && hit != IntPtr.Zero && hit == focus && child != IntPtr.Zero && child == frontChild;
+    }
+
     static bool Eligible(POINT pt, out IntPtr view, out POINT messagePoint, bool rightDown = false, bool signalsRequest = false)
     {
         view = IntPtr.Zero;
@@ -473,16 +483,28 @@ internal static class OrCADWheelZoom
         if (stateMode == 2 && mdi && hitPid == capturePid && ClassOf(hit) == "OrRandomView"
             && !modified && (gui.Flags & ~1u) == 0 && gui.Capture == IntPtr.Zero)
         {
-            // Ask the MDI client for its active child, without stealing focus or
-            // clicking the drawing. Bound the wait so a busy Capture stays usable.
-            UIntPtr result;
-            if (SendMessageTimeout(mdiClient, 0x0229, IntPtr.Zero, IntPtr.Zero, 0x23, 30, out result) != IntPtr.Zero)
+            const uint FirstChild = 5; // GW_CHILD, highest child in Z order
+            bool foregroundDrawing = !background && ownWindow && hitThread == thread;
+            if (FocusedPanPage(rightDown && !signalsRequest, foregroundDrawing,
+                top, gui.Active, hit, gui.Focus, mdiChild, rightDown ? GetWindow(mdiClient, FirstChild) : IntPtr.Zero)
+                && IsWindowVisible(mdiChild) && IsWindowEnabled(mdiChild))
             {
-                ulong childValue = IntPtr.Size == 4 ? unchecked((uint)mdiChild.ToInt32()) : unchecked((ulong)mdiChild.ToInt64());
-                currentPage = result.ToUInt64() == childValue;
-                mdiQuery = "active=" + result.ToUInt64().ToString("X") + "/hover=" + childValue.ToString("X");
+                currentPage = true;
+                mdiQuery = "focused-pan/" + mdiChild.ToInt64().ToString("X");
             }
-            else { mdiQuery = "timeout-or-failed"; }
+            else {
+                // Background hover, other focus, wheels and Signals still need
+                // an explicit matching reply. Never reuse a previous page.
+                UIntPtr result;
+                ClearWin32Error(0);
+                if (SendMessageTimeout(mdiClient, 0x0229, IntPtr.Zero, IntPtr.Zero, 0x23, 30, out result) != IntPtr.Zero)
+                {
+                    ulong childValue = IntPtr.Size == 4 ? unchecked((uint)mdiChild.ToInt32()) : unchecked((ulong)mdiChild.ToInt64());
+                    currentPage = result.ToUInt64() == childValue;
+                    mdiQuery = "active=" + result.ToUInt64().ToString("X") + "/hover=" + childValue.ToString("X");
+                }
+                else { mdiQuery = "timeout-or-failed/" + Marshal.GetLastWin32Error(); }
+            }
         }
         else if (stateMode == 1) { currentPage = active && hit == gui.Focus; }
 
@@ -516,6 +538,9 @@ internal static class OrCADWheelZoom
             + " hit=" + WindowInfo(hit) + " legacyHit=" + WindowInfo(legacyHit)
             + " focus=" + WindowInfo(gui.Focus) + " ancestors=" + Ancestors(hit);
         Record(reason, detail);
+        if (rightDown && ownWindow && mdi && ClassOf(hit) == "OrRandomView")
+            Record(reason == "eligible" ? "pan-accepted" : "pan-rejected",
+                reason + " mdiQuery=" + mdiQuery + " target=" + hit.ToInt64().ToString("X"));
         if (reason != "eligible") return false;
         view = hit; return true;
     }
@@ -1731,6 +1756,48 @@ internal static class OrCADWheelZoom
     [DllImport("user32.dll", EntryPoint="SetWindowLongW", SetLastError=true)]
     static extern int SetOwner32(IntPtr window, int field, int owner);
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct MonitorInfo { public int Size; public RECT Bounds, Work; public uint Flags; }
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+    [DllImport("user32.dll", EntryPoint="GetMonitorInfoW")]
+    static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+
+    static IntPtr CaptureFrame(uint preferredThread)
+    {
+        IntPtr frame = IntPtr.Zero;
+        EnumWindows(delegate(IntPtr candidate, IntPtr ignored) {
+            uint pid;
+            uint thread = GetWindowThreadProcessId(candidate, out pid);
+            if (pid != capturePid || !IsWindowVisible(candidate) || ClassOf(candidate) != "OrCaptureFrame") return true;
+            if (frame == IntPtr.Zero || thread == preferredThread) frame = candidate;
+            return preferredThread != 0 && thread != preferredThread;
+        }, IntPtr.Zero);
+        return frame;
+    }
+
+    // Read-only query before Tk maps the popup. Do not message the Capture UI
+    // thread: it is waiting for these coordinates. Its units may differ from
+    // this helper's physical pixels, especially on mixed-DPI desktops.
+    static int NavigatorArea()
+    {
+        IntPtr previous = IntPtr.Zero;
+        try {
+            IntPtr frame = CaptureFrame(0);
+            if (frame == IntPtr.Zero) return 1;
+            try {
+                previous = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(frame));
+                if (previous == IntPtr.Zero) return 1;
+            } catch (EntryPointNotFoundException) { /* Older Windows: shared desktop scale. */ }
+            var info = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
+            if (!GetMonitorInfo(MonitorFromWindow(frame, 2), ref info)) return 1;
+            RECT r = info.Work;
+            Console.WriteLine(System.String.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "{0} {1} {2} {3}", r.L, r.T, r.R, r.B));
+            return 0;
+        } catch (Exception) { return 1; }
+        finally { if (previous != IntPtr.Zero) SetThreadDpiAwarenessContext(previous); }
+    }
+
     // Only own this plugin's modeless Tk window, and only within one Capture
     // process. Windows keeps an owned popup above its owner without activation.
     static int OwnNavigator(string handle)
@@ -1751,14 +1818,7 @@ internal static class OrCADWheelZoom
             var title = new StringBuilder(128);
             GetWindowText(popup, title, title.Capacity);
             if (!title.ToString().StartsWith("\u7F51\u7EDC\u5BFC\u822A  \u00B7  ", StringComparison.Ordinal)) return 2;
-            IntPtr frame = IntPtr.Zero;
-            EnumWindows(delegate(IntPtr candidate, IntPtr ignored) {
-                uint candidatePid;
-                uint candidateThread = GetWindowThreadProcessId(candidate, out candidatePid);
-                if (candidatePid != capturePid || !IsWindowVisible(candidate) || ClassOf(candidate) != "OrCaptureFrame") return true;
-                frame = candidate;
-                return candidateThread != thread;
-            }, IntPtr.Zero);
+            IntPtr frame = CaptureFrame(thread);
             if (frame == IntPtr.Zero || GetWindowThreadProcessId(popup, out pid) != thread || pid != capturePid) return 1;
             IntPtr previous = GetWindow(popup, Owner);
             if (previous != IntPtr.Zero) return previous == frame ? 0 : 1;
@@ -1774,6 +1834,7 @@ internal static class OrCADWheelZoom
     [STAThread] static int Main(string[] args)
     {
         if (args.Length < 2 || !Int32.TryParse(args[1], out capturePid)) return 2;
+        if (args[0] == "--navigator-area" && args.Length == 2) return NavigatorArea();
         if (args[0] == "--own-navigator" && args.Length == 3) return OwnNavigator(args[2]);
         if (args[0] == "--signals-context" && args.Length == 3) return RunSignalsContext(Path.GetFullPath(args[2]));
         if (args[0] == "--signals-server" && args.Length == 3) return RunSignalsServer(Path.GetFullPath(args[2]));

@@ -33,7 +33,7 @@ assert {[llength $::unregistrations] == 0} "Do not unregister native accelerator
 set hotkeys {}
 foreach registration [lrange $::registrations 0 11] {lappend hotkeys [lindex $registration 2]}
 assert {$hotkeys eq {Alt+F1 Alt+F2 Alt+F3 Alt+F5 Alt+F6 Alt+Shift+F6 Alt+F7 Alt+F8 Alt+F9 Alt+F10 Alt+R Alt+S}} "Merged hotkeys changed"
-foreach command {::OrCADPinNetXlsx::WriteWorkbook ::OffPageDirection::Run ::OrCADWheel::Toggle ::PartPreview::Toggle ::DesignPinNetExport::Run} {
+foreach command {::OrCADQuickTools::PinNetXlsx::WriteWorkbook ::OffPageDirection::Run ::OrCADWheel::Toggle ::PartPreview::Toggle ::DesignPinNetExport::Run} {
     assert {[llength [info commands $command]] == 1} "Embedded module missing"
 }
 assert {$::OrCADWheel::Directory eq [file dirname $entry]} "Helper directory is not the merged entry directory"
@@ -96,15 +96,19 @@ rename ::OrCADWheel::TestOriginalAutoStart ::OrCADWheel::AutoStart
 rename IsSchematicViewActive {}
 
 # Actual export from the single entry, with numeric pin ordering and escaping.
+assert {[info args ::OrCADPinNetXlsx::WriteWorkbook] eq {pOutputFile pRows pTitle}} "Missing compatibility entry point"
+proc ::OrCADPinNetXlsx::WriteWorkbook {pOutputFile pRows} {error "unexpected standalone export"}
+proc ::OrCADPinNetXlsx::BuildSheet {pRows} {error "unexpected standalone sheet builder"}
+proc ::OrCADPinNetXlsx::WriteZip {path entries} {error "unexpected standalone zip writer"}
 foreach {data expected} {{} 00000000 a E8B7BE43 123456789 CBF43926 {The quick brown fox jumps over the lazy dog} 414FA339} {
-    assert {[format %08X [::OrCADPinNetXlsx::CRC32 $data]] eq $expected} "CRC regression for $data"
+    assert {[format %08X [::OrCADQuickTools::PinNetXlsx::CRC32 $data]] eq $expected} "CRC regression for $data"
 }
 set longBytes [encoding convertto utf-8 [string repeat "OrCAD\u6D4B\u8BD5" 7000]]
-assert {[format %08X [::OrCADPinNetXlsx::CRC32 $longBytes]] eq "126F9BD5"} "Multiblock CRC did not match reference"
-assert {[string first {_x005F_x0041_} [::OrCADPinNetXlsx::InlineCell A1 _x0041_ 0]] >= 0} "Literal SpreadsheetML escape changed"
-assert {[catch {::OrCADPinNetXlsx::InlineCell A1 [string repeat A 32768] 0}]} "Oversized cell was accepted"
+assert {[format %08X [::OrCADQuickTools::PinNetXlsx::CRC32 $longBytes]] eq "126F9BD5"} "Multiblock CRC did not match reference"
+assert {[string first {_x005F_x0041_} [::OrCADQuickTools::PinNetXlsx::InlineCell A1 _x0041_ 0]] >= 0} "Literal SpreadsheetML escape changed"
+assert {[catch {::OrCADQuickTools::PinNetXlsx::InlineCell A1 [string repeat A 32768] 0}]} "Oversized cell was accepted"
 set controlText "A[binary format c 0][binary format c 8][binary format c 11][binary format c 12][binary format c 14][binary format c 31]B"
-assert {[::OrCADPinNetXlsx::XmlEscape $controlText] eq "AB"} "Normalized control-character regex changed behavior"
+assert {[::OrCADQuickTools::PinNetXlsx::XmlEscape $controlText] eq "AB"} "Normalized control-character regex changed behavior"
 set rows [list \
     [list "P03. \u6D4B\u8BD5" U301 "=SUM(1,2)" 10 OUT "NET<&>" Connected] \
     [list "P03. \u6D4B\u8BD5" U301 "=SUM(1,2)" 2 IN "NET2" Connected] \
@@ -115,7 +119,7 @@ if {$standalone} {
     assert {$output ne ""} "Provide ORCAD_BUNDLE_TEST_XLSX or a writable temporary directory"
 }
 set writeCode [catch {
-    ::OrCADPinNetXlsx::WriteWorkbook $output $rows {Test _x0041_ title}
+    ::OrCADQuickTools::PinNetXlsx::WriteWorkbook $output $rows {Test _x0041_ title}
     assert {[file exists $output] && [file size $output] > 0} "Merged XLSX writer failed"
 } writeError]
 if {$standalone} {catch {file delete -- $output}}

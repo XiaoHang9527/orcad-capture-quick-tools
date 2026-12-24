@@ -6,6 +6,7 @@ namespace eval ::NetNavigator {
     variable results
     variable filter all
     variable lastGeometry ""
+    variable currentArea ""
     variable index
 }
 
@@ -311,14 +312,68 @@ proc ::NetNavigator::Refresh {} {
 proc ::NetNavigator::Close {} {
     variable window
     variable lastGeometry
+    variable currentArea
     if {[wm state $window] eq "normal"} {
-        set lastGeometry [wm geometry $window]
+        set lastGeometry [list $currentArea [winfo width $window] [winfo height $window] \
+            [winfo x $window] [winfo y $window]]
     }
     destroy $window
 }
 
-proc ::NetNavigator::Build {w} {
+# Query the owning frame, not the pointer (which may be on another display).
+# The helper returns work-area edges in Capture's own DPI coordinate space.
+proc ::NetNavigator::WorkArea {w} {
+    set helper [file join $::OrCADWheel::Directory OrCADWheelZoom.exe]
+    if {![catch {exec $helper --navigator-area [pid]} area] &&
+        [regexp {^(-?[0-9]+) (-?[0-9]+) (-?[0-9]+) (-?[0-9]+)$} $area _ l t r b] &&
+        $r-$l >= 240 && $b-$t >= 180} {
+        return [list $l $t $r $b]
+    }
+    # Keep navigation usable with an older or unavailable helper.
+    return [list 0 0 [winfo screenwidth $w] [winfo screenheight $w]]
+}
+
+proc ::NetNavigator::Clamp {n lo hi} {
+    # Tcl 8.4 does not provide expr min/max.
+    return [expr {$n < $lo ? $lo : ($n > $hi ? $hi : $n)}]
+}
+
+proc ::NetNavigator::Layout {area saved unit line base} {
+    foreach {left top right bottom} $area break
+    # Reserve non-client borders and the title bar in the same logical units.
+    set maxW [expr {$right-$left-4*$unit}]
+    set maxH [expr {$bottom-$top-8*$unit}]
+    set minW [Clamp [expr {46*$unit}] 1 $maxW]
+    set minH [Clamp [expr {$base+$line}] 1 $maxH]
+    set width [Clamp [expr {80*$unit}] 1 [expr {($right-$left)*46/100}]]
+    set height [Clamp [expr {$base+6*$line}] 1 [expr {($bottom-$top)*44/100}]]
+    set reuse [expr {[lindex $saved 0] eq $area}]
+    if {$reuse} {foreach {old width height x y} $saved break}
+    set width [Clamp $width $minW $maxW]
+    set height [Clamp $height $minH $maxH]
+    set endX [expr {$left+$maxW-$width}]
+    set endY [expr {$top+$maxH-$height}]
+    if {!$reuse || $x < $left || $x > $endX+2*$unit || $y < $top || $y > $endY+4*$unit} {
+        set x $endX
+        set y $endY
+    }
+    # A bare minus is a Tk right/bottom offset. "+-700" is absolute -700.
+    return [list $minW $minH ${width}x${height}+${x}+${y}]
+}
+
+proc ::NetNavigator::Place {w area} {
+    variable currentArea
     variable lastGeometry
+    set font [$w.rows cget -font]
+    set unit [font measure $font 0]
+    set line [expr {[font metrics $font -linespace]+8}]
+    foreach {minW minH geometry} [Layout $area $lastGeometry $unit $line [winfo reqheight $w]] break
+    wm minsize $w $minW $minH
+    wm geometry $w $geometry
+    set currentArea $area
+}
+
+proc ::NetNavigator::Build {w} {
     set font {{Microsoft YaHei UI} 10}
     toplevel $w -bg white
     wm withdraw $w
@@ -370,29 +425,13 @@ proc ::NetNavigator::Build {w} {
     wm protocol $w WM_DELETE_WINDOW ::NetNavigator::Close
     Refresh
     update idletasks
-    set unit [font measure $font 0]
-    set screen [winfo screenwidth $w]
-    set width [expr {69*$unit}]
-    if {$width > $screen*44/100} {set width [expr {$screen*44/100}]}
-    set lineHeight [expr {[font metrics $font -linespace]+8}]
-    set minWidth [expr {40*$unit}]
-    set minHeight [expr {[winfo reqheight $w]+$lineHeight}]
-    wm minsize $w $minWidth $minHeight
-    set height [expr {$minHeight+2*$lineHeight}]
-    set limit [expr {[winfo screenheight $w]*39/100}]
-    if {$height > $limit} {set height $limit}
-    if {$lastGeometry ne ""} {
-        wm geometry $w $lastGeometry
-    } else {
-        # Negative offsets anchor to the lower-right edge, above the taskbar.
-        wm geometry $w ${width}x${height}-[expr {2*$unit}]-[expr {8*$unit}]
-    }
 }
 
 proc ::NetNavigator::Display {data} {
     variable results
     variable window
     variable filter
+    variable currentArea
     set results $data
     set w $window
     set newWindow [expr {![winfo exists $w]}]
@@ -403,6 +442,8 @@ proc ::NetNavigator::Display {data} {
         Refresh
     }
     wm title $w "\u7F51\u7EDC\u5BFC\u822A  \u00B7  [lindex $data 0 1]"
+    set area [WorkArea $w]
+    if {$newWindow || $area ne $currentArea} {Place $w $area}
     if {[wm state $w] ne "normal"} {wm deiconify $w}
     if {$newWindow} {Attach $w}
     raise $w

@@ -1,13 +1,13 @@
 # 最新双文件安装包
 
-当前版本为 **v0.26.0（2026.12.13）**。本目录提供本版安装包与校验值。
+当前版本为 **v0.26.4（2026.12.14）**。本目录提供本版安装包与校验值。
 
-[下载 OrCADQuickTools-2026.12.13-runtime.zip](OrCADQuickTools-2026.12.13-runtime.zip?raw=true)
+[下载 OrCADQuickTools-2026.12.14-runtime.zip](OrCADQuickTools-2026.12.14-runtime.zip?raw=true)
 
 压缩包内仅有两个文件：
 
-- `OrCADQuickTools.tcl`：12 个快捷键、精简中文帮助、参数预览和全部导出/编辑模块；全设计导出 0.1.2、跨页切换 0.2.5。
-- `OrCADWheelZoom.exe` 提供滚轮、右键平移及独立导航窗口关联，文件版本 `0.25.3.0`。
+- `OrCADQuickTools.tcl`：12 个快捷键、精简中文帮助、参数预览和全部导出/编辑模块；全设计导出使用独立的 XLSX 写入模块，单击预览可显示厂家型号。
+- `OrCADWheelZoom.exe` 提供滚轮、右键平移及独立导航窗口关联，文件版本 `0.26.2.0`。
 
 公开版只配置通用属性，不含组织专用属性名、实际工程、BOM、日志、截图、备份或测试脚本。本机专用配置请另行保管。
 
@@ -21,14 +21,14 @@
 如果全设计导出报 WriteWorkbook 参数数量错误，在 Capture 中执行：
 
 ```tcl
-puts [info args ::OrCADPinNetXlsx::WriteWorkbook]
+puts [info args ::OrCADQuickTools::PinNetXlsx::WriteWorkbook]
 ```
 
 本版应为 `pOutputFile pRows pTitle`；只有前两个表示运行时仍在使用旧接口，需排查重复脚本或安装路径并重启。本版无需 Microsoft Excel，WPS 可打开生成的 XLSX。
 
 ## SHA-256
 
-打包脚本自动生成 [安装 ZIP 校验值](OrCADQuickTools-2026.12.13-runtime.zip.sha256) 和 [解压后两个文件的校验值](OrCADQuickTools-2026.12.13-files.sha256)。
+打包脚本自动生成 [安装 ZIP 校验值](OrCADQuickTools-2026.12.14-runtime.zip.sha256) 和 [解压后两个文件的校验值](OrCADQuickTools-2026.12.14-files.sha256)。
 
 ## 验证范围
 

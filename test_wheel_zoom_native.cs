@@ -131,6 +131,21 @@ internal static class WheelNativeTests
         }
         Equal(Reason(), "eligible", "hover current schematic");
         var mainRoot = new IntPtr(10); var ownedDrawingRoot = new IntPtr(11); var otherRoot = new IntPtr(12);
+        var canvas = new IntPtr(13);
+        Equal(OrCADWheelZoom.FocusedPanPage(true,true,mainRoot,mainRoot,canvas,canvas,ownedDrawingRoot,ownedDrawingRoot),
+            true,"focused foreground pan needs no synchronous MDI reply during redraw");
+        Equal(OrCADWheelZoom.FocusedPanPage(false,true,mainRoot,mainRoot,canvas,canvas,ownedDrawingRoot,ownedDrawingRoot),
+            false,"wheel and Signals still query the active child");
+        Equal(OrCADWheelZoom.FocusedPanPage(true,false,mainRoot,mainRoot,canvas,canvas,ownedDrawingRoot,ownedDrawingRoot),
+            false,"inactive or unrelated drawing still needs a page query");
+        Equal(OrCADWheelZoom.FocusedPanPage(true,true,mainRoot,otherRoot,canvas,canvas,ownedDrawingRoot,ownedDrawingRoot),
+            false,"a different active window cannot qualify");
+        Equal(OrCADWheelZoom.FocusedPanPage(true,true,mainRoot,mainRoot,canvas,otherRoot,ownedDrawingRoot,ownedDrawingRoot),
+            false,"focus outside drawing still needs a query");
+        Equal(OrCADWheelZoom.FocusedPanPage(true,true,mainRoot,mainRoot,canvas,canvas,ownedDrawingRoot,otherRoot),
+            false,"old page focus during page transition still needs a query");
+        Equal(OrCADWheelZoom.FocusedPanPage(true,true,mainRoot,mainRoot,canvas,canvas,IntPtr.Zero,IntPtr.Zero),
+            false,"missing MDI child never matches");
         Equal(OrCADWheelZoom.ForegroundAllowsDrawing(true,true,ownedDrawingRoot,ownedDrawingRoot,mainRoot,mainRoot,"AfxMDIFrame80"),true,"drawing frame foreground before switching");
         Equal(OrCADWheelZoom.ForegroundAllowsDrawing(true,true,mainRoot,ownedDrawingRoot,mainRoot,mainRoot,"OrCaptureFrame"),true,"return to Capture main frame keeps owned drawing eligible");
         Equal(OrCADWheelZoom.ForegroundAllowsDrawing(true,true,mainRoot,ownedDrawingRoot,mainRoot,mainRoot,"OrCaptureFrame"),true,"repeated reactivation does not latch disabled");

@@ -1,8 +1,15 @@
 # Isolated Tcl 8.4 mocks: never load into Capture. No design writes allowed.
 source [file join [file dirname [info script]] src OrCADQuickTools.core.tcl]
 source [file join [file dirname [info script]] src OrCADDesignPinNetExport.tcl]
+# Simulate a legacy writer already loaded by Capture before the bundle.
+namespace eval ::OrCADPinNetXlsx {}
+proc ::OrCADPinNetXlsx::WriteWorkbook {pOutputFile pRows} {error "unexpected legacy export"}
 source [file join [file dirname [info script]] src OrCADPinNetXlsx.tcl]
 proc assert {condition message} {if {![uplevel 1 [list expr $condition]]} {error $message}}
+assert {[info args ::OrCADPinNetXlsx::WriteWorkbook] eq "pOutputFile pRows"} "Replaced another script's writer"
+# Older autoload scripts can also redefine the public procedures afterwards.
+proc ::OrCADPinNetXlsx::WriteWorkbook {pOutputFile pRows} {error "called standalone writer"}
+proc ::OrCADPinNetXlsx::BuildSheet {pRows} {error "called standalone sheet builder"}
 set ::IterDefs_SCHEMATICS 7
 set ::made 0; set ::deleted 0; set ::states 0; set ::stateDeleted 0
 set ::strings 0; set ::stringDeleted 0; set ::fault {}; set ::reused 0
@@ -125,19 +132,19 @@ set madeBefore $::made
 ::SelectedPinNetExport::Execute
 assert {$::made == $madeBefore} "Cancelled selected export still walked pins"
 set ::target mock-selected.xlsx
-rename ::OrCADPinNetXlsx::WriteWorkbook ::OrCADPinNetXlsx::NativeWriteWorkbook
-proc ::OrCADPinNetXlsx::WriteWorkbook {file rows args} {set ::selectedRows $rows}
+rename ::OrCADQuickTools::PinNetXlsx::WriteWorkbook ::OrCADQuickTools::PinNetXlsx::NativeWriteWorkbook
+proc ::OrCADQuickTools::PinNetXlsx::WriteWorkbook {file rows args} {set ::selectedRows $rows}
 set ::eofToken ""
 ::SelectedPinNetExport::Execute
 assert {[llength $::selectedRows] == 4} "Selected export did not finish at empty iterator EOF"
-set selectedSheet [::OrCADPinNetXlsx::BuildSheet $::selectedRows]
+set selectedSheet [::OrCADQuickTools::PinNetXlsx::BuildSheet $::selectedRows]
 assert {[regexp -all {>U301</t>} $selectedSheet] == 2} "Selected export merged different placed units with one reference"
 set ::fault NextPin
 unset ::selectedRows
 assert {[catch {::SelectedPinNetExport::Execute} why] && ![info exists ::selectedRows]} "Failed read still exported selected pins"
 set ::fault {}; set ::target {}; set ::eofToken NULL
-rename ::OrCADPinNetXlsx::WriteWorkbook {}
-rename ::OrCADPinNetXlsx::NativeWriteWorkbook ::OrCADPinNetXlsx::WriteWorkbook
+rename ::OrCADQuickTools::PinNetXlsx::WriteWorkbook {}
+rename ::OrCADQuickTools::PinNetXlsx::NativeWriteWorkbook ::OrCADQuickTools::PinNetXlsx::WriteWorkbook
 puts "PASS: selected export cancels before reads, handles empty EOF, separates units, and aborts on iterator failure"
 
 assert {[::DesignPinNetExport::Design] eq "design" && [::DesignPinNetExport::Enabler]} "Visible page did not override stale PM design"
@@ -150,7 +157,7 @@ set connected 0; set unconnected 0
 foreach row $rows {if {[lindex $row 6] eq "Connected"} {incr connected} else {incr unconnected}}
 assert {$connected==7 && $unconnected==1} "Connection or wire fallback incorrect"
 assert {$::made==$::deleted && $::states==$::stateDeleted && $::strings==$::stringDeleted} "Read resources leaked"
-set sheet [::OrCADPinNetXlsx::BuildSheet $rows {All Design Parts Pin-Net Table}]
+set sheet [::OrCADQuickTools::PinNetXlsx::BuildSheet $rows {All Design Parts Pin-Net Table}]
 assert {[string first {All Design Parts Pin-Net Table} $sheet]>=0} "All-design title missing"
 assert {[regexp -all {>Reference</t>} $sheet]==4} "Distinct units sharing reference were merged"
 assert {[string first {>1</t>} $sheet] < [string first {>2</t>} $sheet] && [string first {>2</t>} $sheet] < [string first {>10</t>} $sheet]} "Pin numeric order changed"
@@ -209,6 +216,26 @@ set ::DesignPinNetExport::Busy 1
 ::DesignPinNetExport::Run
 assert {$::made==$count} "Repeated request dispatched twice"
 set ::DesignPinNetExport::Busy 0
+# Run both actions through the real writer, injecting a failure only at ZIP
+# creation. A retry with two arguments would lose the title and write twice.
+rename ::OrCADQuickTools::PinNetXlsx::WriteZip ::OrCADQuickTools::PinNetXlsx::SavedZip
+proc ::OrCADQuickTools::PinNetXlsx::WriteZip {path entries} {
+    foreach entry $entries {
+        if {[lindex $entry 0] eq "xl/worksheets/sheet1.xml"} {lappend ::sheets [lindex $entry 1]}
+    }
+    error "simulated write failure"
+}
+set ::target mock-locked.xlsx
+set ::sheets {}
+::DesignPinNetExport::Run
+assert {!$::DesignPinNetExport::Busy && [lindex [lindex $::messages end] end] eq "simulated write failure"} "Original failure hidden"
+assert {[llength $::sheets]==1 && [string first {All Design Parts Pin-Net Table} [lindex $::sheets 0]]>=0} "Full export retried or lost its title"
+assert {[catch {::SelectedPinNetExport::Execute} why] && $why eq "simulated write failure"} "Selected export hid a write error"
+assert {[llength $::sheets]==2 && [string first {Selected Part Pin-Net Table} [lindex $::sheets 1]]>=0} "Selected export lost its title"
+rename ::OrCADQuickTools::PinNetXlsx::WriteZip {}
+rename ::OrCADQuickTools::PinNetXlsx::SavedZip ::OrCADQuickTools::PinNetXlsx::WriteZip
+set ::target {}
+puts "PASS: legacy two-argument writer isolated, distinct export titles, original write error surfaced once"
 if {[info exists ::env(ORCAD_DESIGN_EXPORT_TEST_XLSX)]} {
     set ::target $::env(ORCAD_DESIGN_EXPORT_TEST_XLSX)
     set ::fault NextPin

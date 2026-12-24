@@ -138,7 +138,7 @@ proc ::DesignPinNetExport::Run {args} {
             puts "All-design pin-net export: reading every schematic page of the current DSN; no design changes."
             set rows [Collect $design stats]
             if {![llength $rows]} {error "No component pins found in this design. No workbook was written."}
-            ::OrCADPinNetXlsx::WriteWorkbook $output $rows "All Design Parts Pin-Net Table"
+            ::OrCADQuickTools::PinNetXlsx::WriteWorkbook $output $rows "All Design Parts Pin-Net Table"
         }
     } message]
     set Busy 0

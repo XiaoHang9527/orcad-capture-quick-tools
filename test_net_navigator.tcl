@@ -106,3 +106,14 @@ set ::values(n19,NewPortInstsIter) {}
 assert {[catch {::NetNavigator::Navigate $origin [lindex $rows 2]}]} "Stale pin accepted"
 assert {![llength $::calls]} "Stale navigation changed selection"
 puts "PASS: direct schematic membership, ordering, selection, zoom and stale-result checks"
+
+set upper {945 -1082 2865 -50}
+set lower {0 0 1440 852}
+set custom [list $upper 680 385 1100 -800]
+assert {[lindex [::NetNavigator::Layout $upper {} 8 27 178] 2] eq "640x340+2193+-454"} "Wrong negative Y"
+assert {[lindex [::NetNavigator::Layout $upper $custom 8 27 178] 2] eq "680x385+1100+-800"} "Lost manual placement"
+assert {[lindex [::NetNavigator::Layout $lower $custom 8 27 178] 2] eq "640x340+768+448"} "Old monitor reused"
+assert {[lindex [::NetNavigator::Layout {-1920 0 0 1040} {} 8 27 178] 2] eq "640x340+-672+636"} "Wrong negative X"
+assert {[lindex [::NetNavigator::Layout $upper [list $upper 680 385 50 40] 8 27 178] 2] eq "680x385+2153+-499"} "Wrong-screen geometry restored"
+assert {[lindex [::NetNavigator::Layout {1890 -2164 5730 -100} {} 16 54 356] 2] eq "1280x680+4386+-908"} "Double-scaled coordinates"
+puts "PASS: monitor work area, negative coordinates, DPI and saved placement"

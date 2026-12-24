@@ -1,4 +1,4 @@
-# OrCAD Capture Quick Tools - 2026.12.13 / merged two-file edition / helper 0.25
+# OrCAD Capture Quick Tools - 2026.12.14 / merged two-file edition / helper 0.26
 # Runtime: OrCADQuickTools.tcl + OrCADWheelZoom.exe in the same directory.
 # Tcl 8.4; ASCII source / Unicode-escaped UI; no external Tcl source calls.
 #
@@ -18,8 +18,8 @@
 # Prefer editing src modules and rebuilding with build_tcl_bundle.ps1.
 # If editing this published file directly, sync edits into src before rebuilding.
 
-namespace eval ::QuickToolsHelp { variable ReleaseVersion 2026.12.13 }
-namespace eval ::QuickToolsHelp { variable ToolsVersion 0.26.0 }
+namespace eval ::QuickToolsHelp { variable ReleaseVersion 2026.12.14 }
+namespace eval ::QuickToolsHelp { variable ToolsVersion 0.26.4 }
 
 # ============================================================================
 # BEGIN MODULE: 01 CORE / ACTION REGISTRY / EDITING OPERATIONS / HELP
@@ -1989,7 +1989,7 @@ proc ::SelectedPinNetExport::Execute {} {
         foreach row $unitRows {lappend rows $row}
     }
     if {![llength $rows]} {error "No pins were found on the selected schematic parts."}
-    ::OrCADPinNetXlsx::WriteWorkbook $output $rows
+    ::OrCADQuickTools::PinNetXlsx::WriteWorkbook $output $rows
     catch {tk_messageBox -type ok -icon info -title "Excel Export" \
         -message "Export complete.\n\nPlaced units: [llength $parts]\nPins: [llength $rows]\nUnits with no pins: $noPins\nOther selected objects skipped: $skipped\nFile: $output"}
     puts "Pin-net export: placed-units=[llength $parts], pins=[llength $rows], zero-pin-units=$noPins, skipped=$skipped, file=$output"
@@ -2268,12 +2268,15 @@ proc ::OrCADQuickTools::Initialize {} {
 # BEGIN MODULE: 02 EMBEDDED XLSX WRITER (NO EXCEL DEPENDENCY)
 # Development source: src/OrCADPinNetXlsx.tcl
 # ============================================================================
-# Pure Tcl 8.4 Open XML workbook writer for OrCAD Capture 16.6.
+# Pure Tcl 8.4-compatible Open XML workbook writer for Capture 16.6 and 17.4.
 # No Excel, WPS automation, PowerShell, external process, or Tcl package is required.
 
-namespace eval ::OrCADPinNetXlsx {}
+# Legacy standalone scripts can redefine both WriteWorkbook and BuildSheet
+# in ::OrCADPinNetXlsx at any point during autoload. Keep the entire writer
+# private to Quick Tools, including ZIP, XML and CRC helpers.
+namespace eval ::OrCADQuickTools::PinNetXlsx {}
 
-proc ::OrCADPinNetXlsx::Byte {pValue} {
+proc ::OrCADQuickTools::PinNetXlsx::Byte {pValue} {
     set lByte [expr {$pValue & 0xff}]
     if {$lByte > 127} {
         set lByte [expr {$lByte - 256}]
@@ -2281,15 +2284,15 @@ proc ::OrCADPinNetXlsx::Byte {pValue} {
     return [binary format c $lByte]
 }
 
-proc ::OrCADPinNetXlsx::LE16 {pValue} {
-    return "[::OrCADPinNetXlsx::Byte $pValue][::OrCADPinNetXlsx::Byte [expr {$pValue >> 8}]]"
+proc ::OrCADQuickTools::PinNetXlsx::LE16 {pValue} {
+    return "[::OrCADQuickTools::PinNetXlsx::Byte $pValue][::OrCADQuickTools::PinNetXlsx::Byte [expr {$pValue >> 8}]]"
 }
 
-proc ::OrCADPinNetXlsx::LE32 {pValue} {
-    return "[::OrCADPinNetXlsx::Byte $pValue][::OrCADPinNetXlsx::Byte [expr {$pValue >> 8}]][::OrCADPinNetXlsx::Byte [expr {$pValue >> 16}]][::OrCADPinNetXlsx::Byte [expr {$pValue >> 24}]]"
+proc ::OrCADQuickTools::PinNetXlsx::LE32 {pValue} {
+    return "[::OrCADQuickTools::PinNetXlsx::Byte $pValue][::OrCADQuickTools::PinNetXlsx::Byte [expr {$pValue >> 8}]][::OrCADQuickTools::PinNetXlsx::Byte [expr {$pValue >> 16}]][::OrCADQuickTools::PinNetXlsx::Byte [expr {$pValue >> 24}]]"
 }
 
-proc ::OrCADPinNetXlsx::CRC32 {pData} {
+proc ::OrCADQuickTools::PinNetXlsx::CRC32 {pData} {
     if {[llength [info commands ::zlib]]} {
         return [expr {[::zlib crc32 $pData] & 0xffffffff}]
     }
@@ -2316,7 +2319,7 @@ proc ::OrCADPinNetXlsx::CRC32 {pData} {
     return [expr {($lCrc ^ 0xffffffff) & 0xffffffff}]
 }
 
-proc ::OrCADPinNetXlsx::DosDateTime {} {
+proc ::OrCADQuickTools::PinNetXlsx::DosDateTime {} {
     set lNow [clock seconds]
     scan [clock format $lNow -format "%Y %m %d %H %M %S"] \
         "%d %d %d %d %d %d" lYear lMonth lDay lHour lMinute lSecond
@@ -2328,8 +2331,8 @@ proc ::OrCADPinNetXlsx::DosDateTime {} {
     return [list $lDosDate $lDosTime]
 }
 
-proc ::OrCADPinNetXlsx::WriteZip {pOutputFile pEntries} {
-    foreach {lDosDate lDosTime} [::OrCADPinNetXlsx::DosDateTime] break
+proc ::OrCADQuickTools::PinNetXlsx::WriteZip {pOutputFile pEntries} {
+    foreach {lDosDate lDosTime} [::OrCADQuickTools::PinNetXlsx::DosDateTime] break
     set lLocalData ""
     set lCentralData ""
     set lOffset 0
@@ -2342,7 +2345,7 @@ proc ::OrCADPinNetXlsx::WriteZip {pOutputFile pEntries} {
         set lDataBytes [encoding convertto utf-8 $lText]
         set lNameLength [string length $lNameBytes]
         set lDataLength [string length $lDataBytes]
-        set lCrc [::OrCADPinNetXlsx::CRC32 $lDataBytes]
+        set lCrc [::OrCADQuickTools::PinNetXlsx::CRC32 $lDataBytes]
         set lMethod 0
         set lPayload $lDataBytes
         if {$lDataLength >= 1024 && [llength [info commands ::zlib]]} {
@@ -2355,37 +2358,37 @@ proc ::OrCADPinNetXlsx::WriteZip {pOutputFile pEntries} {
         set lPayloadLength [string length $lPayload]
 
         set lLocalHeader ""
-        append lLocalHeader [::OrCADPinNetXlsx::LE32 0x04034b50]
-        append lLocalHeader [::OrCADPinNetXlsx::LE16 20]
-        append lLocalHeader [::OrCADPinNetXlsx::LE16 0x0800]
-        append lLocalHeader [::OrCADPinNetXlsx::LE16 $lMethod]
-        append lLocalHeader [::OrCADPinNetXlsx::LE16 $lDosTime]
-        append lLocalHeader [::OrCADPinNetXlsx::LE16 $lDosDate]
-        append lLocalHeader [::OrCADPinNetXlsx::LE32 $lCrc]
-        append lLocalHeader [::OrCADPinNetXlsx::LE32 $lPayloadLength]
-        append lLocalHeader [::OrCADPinNetXlsx::LE32 $lDataLength]
-        append lLocalHeader [::OrCADPinNetXlsx::LE16 $lNameLength]
-        append lLocalHeader [::OrCADPinNetXlsx::LE16 0]
+        append lLocalHeader [::OrCADQuickTools::PinNetXlsx::LE32 0x04034b50]
+        append lLocalHeader [::OrCADQuickTools::PinNetXlsx::LE16 20]
+        append lLocalHeader [::OrCADQuickTools::PinNetXlsx::LE16 0x0800]
+        append lLocalHeader [::OrCADQuickTools::PinNetXlsx::LE16 $lMethod]
+        append lLocalHeader [::OrCADQuickTools::PinNetXlsx::LE16 $lDosTime]
+        append lLocalHeader [::OrCADQuickTools::PinNetXlsx::LE16 $lDosDate]
+        append lLocalHeader [::OrCADQuickTools::PinNetXlsx::LE32 $lCrc]
+        append lLocalHeader [::OrCADQuickTools::PinNetXlsx::LE32 $lPayloadLength]
+        append lLocalHeader [::OrCADQuickTools::PinNetXlsx::LE32 $lDataLength]
+        append lLocalHeader [::OrCADQuickTools::PinNetXlsx::LE16 $lNameLength]
+        append lLocalHeader [::OrCADQuickTools::PinNetXlsx::LE16 0]
         append lLocalHeader $lNameBytes
 
         set lCentralHeader ""
-        append lCentralHeader [::OrCADPinNetXlsx::LE32 0x02014b50]
-        append lCentralHeader [::OrCADPinNetXlsx::LE16 20]
-        append lCentralHeader [::OrCADPinNetXlsx::LE16 20]
-        append lCentralHeader [::OrCADPinNetXlsx::LE16 0x0800]
-        append lCentralHeader [::OrCADPinNetXlsx::LE16 $lMethod]
-        append lCentralHeader [::OrCADPinNetXlsx::LE16 $lDosTime]
-        append lCentralHeader [::OrCADPinNetXlsx::LE16 $lDosDate]
-        append lCentralHeader [::OrCADPinNetXlsx::LE32 $lCrc]
-        append lCentralHeader [::OrCADPinNetXlsx::LE32 $lPayloadLength]
-        append lCentralHeader [::OrCADPinNetXlsx::LE32 $lDataLength]
-        append lCentralHeader [::OrCADPinNetXlsx::LE16 $lNameLength]
-        append lCentralHeader [::OrCADPinNetXlsx::LE16 0]
-        append lCentralHeader [::OrCADPinNetXlsx::LE16 0]
-        append lCentralHeader [::OrCADPinNetXlsx::LE16 0]
-        append lCentralHeader [::OrCADPinNetXlsx::LE16 0]
-        append lCentralHeader [::OrCADPinNetXlsx::LE32 0]
-        append lCentralHeader [::OrCADPinNetXlsx::LE32 $lOffset]
+        append lCentralHeader [::OrCADQuickTools::PinNetXlsx::LE32 0x02014b50]
+        append lCentralHeader [::OrCADQuickTools::PinNetXlsx::LE16 20]
+        append lCentralHeader [::OrCADQuickTools::PinNetXlsx::LE16 20]
+        append lCentralHeader [::OrCADQuickTools::PinNetXlsx::LE16 0x0800]
+        append lCentralHeader [::OrCADQuickTools::PinNetXlsx::LE16 $lMethod]
+        append lCentralHeader [::OrCADQuickTools::PinNetXlsx::LE16 $lDosTime]
+        append lCentralHeader [::OrCADQuickTools::PinNetXlsx::LE16 $lDosDate]
+        append lCentralHeader [::OrCADQuickTools::PinNetXlsx::LE32 $lCrc]
+        append lCentralHeader [::OrCADQuickTools::PinNetXlsx::LE32 $lPayloadLength]
+        append lCentralHeader [::OrCADQuickTools::PinNetXlsx::LE32 $lDataLength]
+        append lCentralHeader [::OrCADQuickTools::PinNetXlsx::LE16 $lNameLength]
+        append lCentralHeader [::OrCADQuickTools::PinNetXlsx::LE16 0]
+        append lCentralHeader [::OrCADQuickTools::PinNetXlsx::LE16 0]
+        append lCentralHeader [::OrCADQuickTools::PinNetXlsx::LE16 0]
+        append lCentralHeader [::OrCADQuickTools::PinNetXlsx::LE16 0]
+        append lCentralHeader [::OrCADQuickTools::PinNetXlsx::LE32 0]
+        append lCentralHeader [::OrCADQuickTools::PinNetXlsx::LE32 $lOffset]
         append lCentralHeader $lNameBytes
 
         append lLocalData $lLocalHeader $lPayload
@@ -2395,14 +2398,14 @@ proc ::OrCADPinNetXlsx::WriteZip {pOutputFile pEntries} {
     }
 
     set lEndRecord ""
-    append lEndRecord [::OrCADPinNetXlsx::LE32 0x06054b50]
-    append lEndRecord [::OrCADPinNetXlsx::LE16 0]
-    append lEndRecord [::OrCADPinNetXlsx::LE16 0]
-    append lEndRecord [::OrCADPinNetXlsx::LE16 $lEntryCount]
-    append lEndRecord [::OrCADPinNetXlsx::LE16 $lEntryCount]
-    append lEndRecord [::OrCADPinNetXlsx::LE32 [string length $lCentralData]]
-    append lEndRecord [::OrCADPinNetXlsx::LE32 $lOffset]
-    append lEndRecord [::OrCADPinNetXlsx::LE16 0]
+    append lEndRecord [::OrCADQuickTools::PinNetXlsx::LE32 0x06054b50]
+    append lEndRecord [::OrCADQuickTools::PinNetXlsx::LE16 0]
+    append lEndRecord [::OrCADQuickTools::PinNetXlsx::LE16 0]
+    append lEndRecord [::OrCADQuickTools::PinNetXlsx::LE16 $lEntryCount]
+    append lEndRecord [::OrCADQuickTools::PinNetXlsx::LE16 $lEntryCount]
+    append lEndRecord [::OrCADQuickTools::PinNetXlsx::LE32 [string length $lCentralData]]
+    append lEndRecord [::OrCADQuickTools::PinNetXlsx::LE32 $lOffset]
+    append lEndRecord [::OrCADQuickTools::PinNetXlsx::LE16 0]
 
     set lChannel ""
     set lResult [catch {
@@ -2422,24 +2425,24 @@ proc ::OrCADPinNetXlsx::WriteZip {pOutputFile pEntries} {
     }
 }
 
-proc ::OrCADPinNetXlsx::XmlEscape {pValue} {
+proc ::OrCADQuickTools::PinNetXlsx::XmlEscape {pValue} {
     set lValue $pValue
     regsub -all {[\x00-\x08\x0b\x0c\x0e-\x1f]} $lValue {} lValue
     return [string map [list & &amp\; < &lt\; > &gt\; \" &quot\; ' &apos\;] $lValue]
 }
 
-proc ::OrCADPinNetXlsx::InlineCell {pReference pValue pStyle} {
+proc ::OrCADQuickTools::PinNetXlsx::InlineCell {pReference pValue pStyle} {
     if {[string length $pValue] > 32767} {
         error "Cell $pReference exceeds the XLSX text limit of 32767 characters."
     }
     # Escape the leading underscore of literal SpreadsheetML escape sequences.
     # Numeric XML entities and SpreadsheetML escapes are separate layers.
     regsub -all {_(?=x[0-9A-Fa-f]{4}_)} $pValue {_x005F_} lValue
-    set lValue [::OrCADPinNetXlsx::XmlEscape $lValue]
+    set lValue [::OrCADQuickTools::PinNetXlsx::XmlEscape $lValue]
     return "<c r=\"$pReference\" s=\"$pStyle\" t=\"inlineStr\"><is><t xml:space=\"preserve\">$lValue</t></is></c>"
 }
 
-proc ::OrCADPinNetXlsx::BuildSheet {pRows {pTitle {Selected Part Pin-Net Table}}} {
+proc ::OrCADQuickTools::PinNetXlsx::BuildSheet {pRows {pTitle {Selected Part Pin-Net Table}}} {
     array set lGroupIndex {}
     array set lGroupRows {}
     array set lGroupInfo {}
@@ -2481,34 +2484,34 @@ proc ::OrCADPinNetXlsx::BuildSheet {pRows {pTitle {Selected Part Pin-Net Table}}
     append lSheet {<cols><col min="1" max="1" width="14" customWidth="1"/><col min="2" max="2" width="58" customWidth="1"/><col min="3" max="3" width="38" customWidth="1"/><col min="4" max="4" width="15" customWidth="1"/><col min="5" max="5" width="12" customWidth="1"/><col min="6" max="6" width="28" customWidth="1"/></cols>}
     append lSheet {<sheetData>}
     append lSheet {<row r="1" ht="24" customHeight="1">}
-    append lSheet [::OrCADPinNetXlsx::InlineCell A1 $pTitle 1]
+    append lSheet [::OrCADQuickTools::PinNetXlsx::InlineCell A1 $pTitle 1]
     append lSheet {</row>}
     append lSheet {<row r="2">}
-    append lSheet [::OrCADPinNetXlsx::InlineCell A2 Exported 2]
-    append lSheet [::OrCADPinNetXlsx::InlineCell B2 $lExportedAt 5]
-    append lSheet [::OrCADPinNetXlsx::InlineCell C2 Parts 2]
-    append lSheet [::OrCADPinNetXlsx::InlineCell D2 $lGroupCount 3]
-    append lSheet [::OrCADPinNetXlsx::InlineCell E2 Pins 2]
-    append lSheet [::OrCADPinNetXlsx::InlineCell F2 $lPinCount 3]
+    append lSheet [::OrCADQuickTools::PinNetXlsx::InlineCell A2 Exported 2]
+    append lSheet [::OrCADQuickTools::PinNetXlsx::InlineCell B2 $lExportedAt 5]
+    append lSheet [::OrCADQuickTools::PinNetXlsx::InlineCell C2 Parts 2]
+    append lSheet [::OrCADQuickTools::PinNetXlsx::InlineCell D2 $lGroupCount 3]
+    append lSheet [::OrCADQuickTools::PinNetXlsx::InlineCell E2 Pins 2]
+    append lSheet [::OrCADQuickTools::PinNetXlsx::InlineCell F2 $lPinCount 3]
     append lSheet {</row>}
 
     set lSectionRow 4
     for {set lGroup 0} {$lGroup < $lGroupCount} {incr lGroup} {
         set lInfo $lGroupInfo($lGroup)
         append lSheet "<row r=\"$lSectionRow\" ht=\"20\" customHeight=\"1\">"
-        append lSheet [::OrCADPinNetXlsx::InlineCell "A$lSectionRow" Page 9]
-        append lSheet [::OrCADPinNetXlsx::InlineCell "B$lSectionRow" [lindex $lInfo 0] 10]
-        append lSheet [::OrCADPinNetXlsx::InlineCell "C$lSectionRow" Reference 9]
-        append lSheet [::OrCADPinNetXlsx::InlineCell "D$lSectionRow" [lindex $lInfo 1] 10]
-        append lSheet [::OrCADPinNetXlsx::InlineCell "E$lSectionRow" Value 9]
-        append lSheet [::OrCADPinNetXlsx::InlineCell "F$lSectionRow" [lindex $lInfo 2] 10]
+        append lSheet [::OrCADQuickTools::PinNetXlsx::InlineCell "A$lSectionRow" Page 9]
+        append lSheet [::OrCADQuickTools::PinNetXlsx::InlineCell "B$lSectionRow" [lindex $lInfo 0] 10]
+        append lSheet [::OrCADQuickTools::PinNetXlsx::InlineCell "C$lSectionRow" Reference 9]
+        append lSheet [::OrCADQuickTools::PinNetXlsx::InlineCell "D$lSectionRow" [lindex $lInfo 1] 10]
+        append lSheet [::OrCADQuickTools::PinNetXlsx::InlineCell "E$lSectionRow" Value 9]
+        append lSheet [::OrCADQuickTools::PinNetXlsx::InlineCell "F$lSectionRow" [lindex $lInfo 2] 10]
         append lSheet {</row>}
 
         set lHeaderRow [expr {$lSectionRow + 1}]
         append lSheet "<row r=\"$lHeaderRow\" ht=\"20\" customHeight=\"1\">"
         for {set lColumn 0} {$lColumn < 4} {incr lColumn} {
             set lReference "[lindex $lColumns $lColumn]$lHeaderRow"
-            append lSheet [::OrCADPinNetXlsx::InlineCell $lReference [lindex $lHeaders $lColumn] 4]
+            append lSheet [::OrCADQuickTools::PinNetXlsx::InlineCell $lReference [lindex $lHeaders $lColumn] 4]
         }
         append lSheet {</row>}
 
@@ -2533,7 +2536,7 @@ proc ::OrCADPinNetXlsx::BuildSheet {pRows {pTitle {Selected Part Pin-Net Table}}
                     set lStyle $lWarningStyle
                 }
                 set lReference "[lindex $lColumns $lColumn]$lExcelRow"
-                append lSheet [::OrCADPinNetXlsx::InlineCell $lReference $lValue $lStyle]
+                append lSheet [::OrCADQuickTools::PinNetXlsx::InlineCell $lReference $lValue $lStyle]
             }
             append lSheet {</row>}
         }
@@ -2550,7 +2553,7 @@ proc ::OrCADPinNetXlsx::BuildSheet {pRows {pTitle {Selected Part Pin-Net Table}}
     return $lSheet
 }
 
-proc ::OrCADPinNetXlsx::WriteWorkbook {pOutputFile pRows {pTitle {Selected Part Pin-Net Table}}} {
+proc ::OrCADQuickTools::PinNetXlsx::WriteWorkbook {pOutputFile pRows {pTitle {Selected Part Pin-Net Table}}} {
     if {[llength $pRows] == 0} {
         error "The export contains no pin rows."
     }
@@ -2560,7 +2563,7 @@ proc ::OrCADPinNetXlsx::WriteWorkbook {pOutputFile pRows {pTitle {Selected Part 
     }
     if {[file isdirectory $pOutputFile]} {error "The output path is a directory: $pOutputFile"}
 
-    set lSheetXml [::OrCADPinNetXlsx::BuildSheet $pRows $pTitle]
+    set lSheetXml [::OrCADQuickTools::PinNetXlsx::BuildSheet $pRows $pTitle]
     set lCreatedUtc [clock format [clock seconds] -gmt true -format "%Y-%m-%dT%H:%M:%SZ"]
 
     set lContentTypes {<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>}
@@ -2572,7 +2575,7 @@ proc ::OrCADPinNetXlsx::WriteWorkbook {pOutputFile pRows {pTitle {Selected Part 
     set lCore "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:dcterms=\"http://purl.org/dc/terms/\" xmlns:dcmitype=\"http://purl.org/dc/dcmitype/\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><dc:title>Selected Part Pin-Net Table</dc:title><dc:creator>OrCAD Quick Tools</dc:creator><cp:lastModifiedBy>OrCAD Quick Tools</cp:lastModifiedBy><dcterms:created xsi:type=\"dcterms:W3CDTF\">$lCreatedUtc</dcterms:created><dcterms:modified xsi:type=\"dcterms:W3CDTF\">$lCreatedUtc</dcterms:modified></cp:coreProperties>"
 
     # dc:title is an OPC metadata string, not SpreadsheetML ST_Xstring.
-    set lCore [string map [list {Selected Part Pin-Net Table} [::OrCADPinNetXlsx::XmlEscape $pTitle]] $lCore]
+    set lCore [string map [list {Selected Part Pin-Net Table} [::OrCADQuickTools::PinNetXlsx::XmlEscape $pTitle]] $lCore]
     set lEntries [list \
         [list {[Content_Types].xml} $lContentTypes] \
         [list {_rels/.rels} $lRootRels] \
@@ -2585,7 +2588,7 @@ proc ::OrCADPinNetXlsx::WriteWorkbook {pOutputFile pRows {pTitle {Selected Part 
 
     set lTemporaryFile "${pOutputFile}.tmp-[pid]-[clock clicks]"
     set lResult [catch {
-        ::OrCADPinNetXlsx::WriteZip $lTemporaryFile $lEntries
+        ::OrCADQuickTools::PinNetXlsx::WriteZip $lTemporaryFile $lEntries
         file rename -force $lTemporaryFile $pOutputFile
     } lMessage]
     if {[file exists $lTemporaryFile]} {
@@ -2595,6 +2598,15 @@ proc ::OrCADPinNetXlsx::WriteWorkbook {pOutputFile pRows {pTitle {Selected Part 
         error $lMessage
     }
     return $pOutputFile
+}
+
+# Preserve the old entry point for external callers on clean installations.
+# Never replace an existing standalone writer or route our exports through it.
+namespace eval ::OrCADPinNetXlsx {}
+if {![llength [info commands ::OrCADPinNetXlsx::WriteWorkbook]]} {
+    proc ::OrCADPinNetXlsx::WriteWorkbook {pOutputFile pRows {pTitle {Selected Part Pin-Net Table}}} {
+        return [::OrCADQuickTools::PinNetXlsx::WriteWorkbook $pOutputFile $pRows $pTitle]
+    }
 }
 # END MODULE: 02 EMBEDDED XLSX WRITER (NO EXCEL DEPENDENCY)
 
@@ -3533,8 +3545,12 @@ proc ::PartPreview::Fields {} {
         [list Value {Value} GetPartValue] \
         [list "\u5C01\u88C5" {{PCB Footprint} {PCB FOOTPRINT} Footprint} {}] \
         [list "\u63CF\u8FF0" {Description DESCRIPTION} {}] \
-        [list "\u7269\u6599\u7F16\u7801" {{Part Number} Part_Number MPN {Manufacturer Part Number}} {}] \
-        [list "\u5382\u5BB6" {Manufacturer MANUFACTURER MFR} {}]]
+        [list "\u7269\u6599\u7F16\u7801" {{Part Number} Part_Number} {}] \
+        [list "\u5382\u5BB6" {Manufacturer ManuFacturer MANUFACTURER MFR} {}] \
+        [list "\u5382\u5BB6\u578B\u53F7" [list {Manufacturer P/N} {ManuFacturer P/N} MPN \
+            {Manufacturer Part Number} MANUFACTURER_PART_NUMBER {MANUFACTURER P/N} \
+            {Mfr Part Number} Manufacturer_P/N "\u5382\u5BB6\u578B\u53F7" "\u5382\u5546\u578B\u53F7" \
+            "\u5236\u9020\u5546\u6599\u53F7" "\u5382\u5BB6\u6599\u53F7"] {}]]
 }
 
 proc ::PartPreview::FreeString {pointer} {
@@ -3852,7 +3868,7 @@ proc ::DesignPinNetExport::Run {args} {
             puts "All-design pin-net export: reading every schematic page of the current DSN; no design changes."
             set rows [Collect $design stats]
             if {![llength $rows]} {error "No component pins found in this design. No workbook was written."}
-            ::OrCADPinNetXlsx::WriteWorkbook $output $rows "All Design Parts Pin-Net Table"
+            ::OrCADQuickTools::PinNetXlsx::WriteWorkbook $output $rows "All Design Parts Pin-Net Table"
         }
     } message]
     set Busy 0
@@ -3881,6 +3897,7 @@ namespace eval ::NetNavigator {
     variable results
     variable filter all
     variable lastGeometry ""
+    variable currentArea ""
     variable index
 }
 
@@ -4186,14 +4203,68 @@ proc ::NetNavigator::Refresh {} {
 proc ::NetNavigator::Close {} {
     variable window
     variable lastGeometry
+    variable currentArea
     if {[wm state $window] eq "normal"} {
-        set lastGeometry [wm geometry $window]
+        set lastGeometry [list $currentArea [winfo width $window] [winfo height $window] \
+            [winfo x $window] [winfo y $window]]
     }
     destroy $window
 }
 
-proc ::NetNavigator::Build {w} {
+# Query the owning frame, not the pointer (which may be on another display).
+# The helper returns work-area edges in Capture's own DPI coordinate space.
+proc ::NetNavigator::WorkArea {w} {
+    set helper [file join $::OrCADWheel::Directory OrCADWheelZoom.exe]
+    if {![catch {exec $helper --navigator-area [pid]} area] &&
+        [regexp {^(-?[0-9]+) (-?[0-9]+) (-?[0-9]+) (-?[0-9]+)$} $area _ l t r b] &&
+        $r-$l >= 240 && $b-$t >= 180} {
+        return [list $l $t $r $b]
+    }
+    # Keep navigation usable with an older or unavailable helper.
+    return [list 0 0 [winfo screenwidth $w] [winfo screenheight $w]]
+}
+
+proc ::NetNavigator::Clamp {n lo hi} {
+    # Tcl 8.4 does not provide expr min/max.
+    return [expr {$n < $lo ? $lo : ($n > $hi ? $hi : $n)}]
+}
+
+proc ::NetNavigator::Layout {area saved unit line base} {
+    foreach {left top right bottom} $area break
+    # Reserve non-client borders and the title bar in the same logical units.
+    set maxW [expr {$right-$left-4*$unit}]
+    set maxH [expr {$bottom-$top-8*$unit}]
+    set minW [Clamp [expr {46*$unit}] 1 $maxW]
+    set minH [Clamp [expr {$base+$line}] 1 $maxH]
+    set width [Clamp [expr {80*$unit}] 1 [expr {($right-$left)*46/100}]]
+    set height [Clamp [expr {$base+6*$line}] 1 [expr {($bottom-$top)*44/100}]]
+    set reuse [expr {[lindex $saved 0] eq $area}]
+    if {$reuse} {foreach {old width height x y} $saved break}
+    set width [Clamp $width $minW $maxW]
+    set height [Clamp $height $minH $maxH]
+    set endX [expr {$left+$maxW-$width}]
+    set endY [expr {$top+$maxH-$height}]
+    if {!$reuse || $x < $left || $x > $endX+2*$unit || $y < $top || $y > $endY+4*$unit} {
+        set x $endX
+        set y $endY
+    }
+    # A bare minus is a Tk right/bottom offset. "+-700" is absolute -700.
+    return [list $minW $minH ${width}x${height}+${x}+${y}]
+}
+
+proc ::NetNavigator::Place {w area} {
+    variable currentArea
     variable lastGeometry
+    set font [$w.rows cget -font]
+    set unit [font measure $font 0]
+    set line [expr {[font metrics $font -linespace]+8}]
+    foreach {minW minH geometry} [Layout $area $lastGeometry $unit $line [winfo reqheight $w]] break
+    wm minsize $w $minW $minH
+    wm geometry $w $geometry
+    set currentArea $area
+}
+
+proc ::NetNavigator::Build {w} {
     set font {{Microsoft YaHei UI} 10}
     toplevel $w -bg white
     wm withdraw $w
@@ -4245,29 +4316,13 @@ proc ::NetNavigator::Build {w} {
     wm protocol $w WM_DELETE_WINDOW ::NetNavigator::Close
     Refresh
     update idletasks
-    set unit [font measure $font 0]
-    set screen [winfo screenwidth $w]
-    set width [expr {69*$unit}]
-    if {$width > $screen*44/100} {set width [expr {$screen*44/100}]}
-    set lineHeight [expr {[font metrics $font -linespace]+8}]
-    set minWidth [expr {40*$unit}]
-    set minHeight [expr {[winfo reqheight $w]+$lineHeight}]
-    wm minsize $w $minWidth $minHeight
-    set height [expr {$minHeight+2*$lineHeight}]
-    set limit [expr {[winfo screenheight $w]*39/100}]
-    if {$height > $limit} {set height $limit}
-    if {$lastGeometry ne ""} {
-        wm geometry $w $lastGeometry
-    } else {
-        # Negative offsets anchor to the lower-right edge, above the taskbar.
-        wm geometry $w ${width}x${height}-[expr {2*$unit}]-[expr {8*$unit}]
-    }
 }
 
 proc ::NetNavigator::Display {data} {
     variable results
     variable window
     variable filter
+    variable currentArea
     set results $data
     set w $window
     set newWindow [expr {![winfo exists $w]}]
@@ -4278,6 +4333,8 @@ proc ::NetNavigator::Display {data} {
         Refresh
     }
     wm title $w "\u7F51\u7EDC\u5BFC\u822A  \u00B7  [lindex $data 0 1]"
+    set area [WorkArea $w]
+    if {$newWindow || $area ne $currentArea} {Place $w $area}
     if {[wm state $w] ne "normal"} {wm deiconify $w}
     if {$newWindow} {Attach $w}
     raise $w

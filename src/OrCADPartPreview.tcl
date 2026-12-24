@@ -16,8 +16,12 @@ proc ::PartPreview::Fields {} {
         [list Value {Value} GetPartValue] \
         [list "\u5C01\u88C5" {{PCB Footprint} {PCB FOOTPRINT} Footprint} {}] \
         [list "\u63CF\u8FF0" {Description DESCRIPTION} {}] \
-        [list "\u7269\u6599\u7F16\u7801" {{Part Number} Part_Number MPN {Manufacturer Part Number}} {}] \
-        [list "\u5382\u5BB6" {Manufacturer MANUFACTURER MFR} {}]]
+        [list "\u7269\u6599\u7F16\u7801" {{Part Number} Part_Number} {}] \
+        [list "\u5382\u5BB6" {Manufacturer ManuFacturer MANUFACTURER MFR} {}] \
+        [list "\u5382\u5BB6\u578B\u53F7" [list {Manufacturer P/N} {ManuFacturer P/N} MPN \
+            {Manufacturer Part Number} MANUFACTURER_PART_NUMBER {MANUFACTURER P/N} \
+            {Mfr Part Number} Manufacturer_P/N "\u5382\u5BB6\u578B\u53F7" "\u5382\u5546\u578B\u53F7" \
+            "\u5236\u9020\u5546\u6599\u53F7" "\u5382\u5BB6\u6599\u53F7"] {}]]
 }
 
 proc ::PartPreview::FreeString {pointer} {

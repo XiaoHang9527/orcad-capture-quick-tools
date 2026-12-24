@@ -19,6 +19,9 @@ array set ::properties {
     {partA,PCB Footprint} 0402
     partA,Description {1%, 1/16W}
     partA,Manufacturer Example
+    {partA,Part Number} INTERNAL-001
+    {partA,ManuFacturer P/N} MODEL-0402
+    partA,MPN SECONDARY-MODEL
     partB,Reference C302
     partB,Value 100nF
 }
@@ -84,6 +87,10 @@ set first [lindex $::output 0]
 assert {[string first {EXAMPLE-001;$test[3]} $first] >= 0} "Custom value damaged or evaluated as Tcl"
 assert {[string first "\u81EA\u5B9A\u4E49\u5C5E\u6027\uFF1A" $first] >= 0 && [lsearch -exact $::reads User_P/N] >= 0} "Literal custom property key missing"
 assert {[string first {0402} $first] >= 0 && [string first {1%, 1/16W} $first] >= 0} "Other fields missing"
+set modelLabel "\u5382\u5BB6\u578B\u53F7\uFF1A"
+set codeLabel "\u7269\u6599\u7F16\u7801\uFF1A"
+assert {[string first "${codeLabel}INTERNAL-001\n\u5382\u5BB6\uFF1AExample\n${modelLabel}MODEL-0402\n" $first]>=0} "Material code, manufacturer and model must be independent adjacent rows"
+assert {[string first SECONDARY-MODEL $first]<0} "Later manufacturer alias overrode the first match"
 ::PartPreview::OnCommand OnLButtonUp; update idletasks
 assert {[llength $::output]==1} "Same part spammed the log"
 set ::properties(partA,User_P/N) NEW-PN
@@ -93,6 +100,19 @@ set ::selection partB
 ::PartPreview::OnCommand OnLButtonUp; update idletasks
 assert {[llength $::output]==3 && [string first C302 [lindex $::output end]] >= 0} "Second component not displayed"
 assert {[string first "\u81EA\u5B9A\u4E49\u5C5E\u6027" [lindex $::output end]] < 0} "Absent custom property not skipped"
+assert {[string first $modelLabel [lindex $::output end]] < 0} "Missing manufacturer model printed an empty row"
+set ::properties(partB,Manufacturer\ P/N) "  "
+foreach alias [list MPN {Manufacturer Part Number} "\u5382\u5BB6\u578B\u53F7" {Manufacturer P/N}] {
+    set ::properties(partB,$alias) "MODEL-$alias"
+    set count [llength $::output]
+    ::PartPreview::OnCommand OnLButtonUp; update idletasks
+    set message [lindex $::output end]
+    assert {[llength $::output]==$count+1 && [string first "${modelLabel}MODEL-$alias\n" $message]>=0} "Missing or stale manufacturer model for $alias"
+    assert {[string first $codeLabel $message]<0} "Manufacturer model duplicated as material code"
+    unset ::properties(partB,$alias)
+}
+::PartPreview::OnCommand OnLButtonUp; update idletasks
+assert {[string first $modelLabel [lindex $::output end]]<0} "Removed manufacturer model remained visible"
 set count [llength $::output]
 foreach selected [list {} wire label {partA partB}] {
     set ::selection $selected; ::PartPreview::OnCommand OnLButtonUp; update idletasks

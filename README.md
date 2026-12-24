@@ -1,8 +1,8 @@
 # OrCAD Capture Quick Tools
 
-OrCAD Capture 原理图快捷工具集。当前版本为 **v0.26.0（2026.12.13）**，安装需要 **TCL 和 EXE 两个文件**。
+OrCAD Capture 原理图快捷工具集。当前版本为 **v0.26.4（2026.12.14）**，安装需要 **TCL 和 EXE 两个文件**。
 
-[下载 2026.12.13 双文件安装包](downloads/OrCADQuickTools-2026.12.13-runtime.zip?raw=true) · [校验值与安装说明](downloads/README.md) · [中文快捷操作速查](快捷操作速查.md) · [扩展指南](EXTENDING.md)
+[下载 2026.12.14 双文件安装包](downloads/OrCADQuickTools-2026.12.14-runtime.zip?raw=true) · [校验值与安装说明](downloads/README.md) · [中文快捷操作速查](快捷操作速查.md) · [扩展指南](EXTENDING.md)
 
 单选一根导线后按 `Alt+S`，直接在独立窗口查看器件引脚和跨页连接符。双击一行或按 Enter，即可跳转到目标页并选中对象。[更新记录](CHANGELOG.md)
 
@@ -11,10 +11,10 @@ OrCAD Capture 原理图快捷工具集。当前版本为 **v0.26.0（2026.12.13�
 ## 本版内容
 
 - **12 个快捷键**，注册、菜单与帮助共享同一配置表。全设计 PIN—网络导出使用 `Alt+Shift+F6`；`Alt+F6` 仍只导出所选器件。
-- 全设计导出模块 **0.1.2**：遍历当前 DSN 的所有 schematic／原理图页；无网络引脚兼容 NULL 与 1021/1043 状态，真实读取异常仍停止，不静默漏引脚。
+- 全设计导出遍历当前 DSN 的所有原理图页，兼容未连接引脚的 NULL 与 1021/1043 状态。两种导出均使用工具内独立的 XLSX 写入模块，避免与旧脚本冲突。
 - 跨页图形切换 **0.2.5**：补齐查库时的原生会话 Tcl 包装与预检，不删除或缓存借用会话。
-- 单击器件参数预览 **0.1**：只读显示位号、Value、封装、描述、物料编码和厂家；空字段跳过。公开版只有通用字段，可在本机配置自定义属性。
-- 鼠标辅助程序 **0.25.3** 支持滚轮缩放、右键平移及独立导航窗口关联。鼠标移动 4 像素即可开始右键拖动。Capture 暂时忙碌时，后台只保留最新的鼠标位置。
+- 单击器件时，日志显示位号、Value、封装、描述、物料编码、厂家和厂家型号，自动跳过空字段。公开版只有通用字段，可在本机配置自定义属性。
+- 鼠标辅助程序 **0.26.2** 支持滚轮缩放、右键平移及独立导航窗口关联。鼠标移动 4 像素即可开始右键拖动。Capture 暂时忙碌时，后台只保留最新的鼠标位置。
 - `Alt+F1` 帮助显示版本和仓库地址，点击「访问项目」可查看更新。
 
 ## 快捷操作
@@ -84,13 +84,13 @@ Alt+F5 须选符号本体，不是名称文字。支持 `OFFPAGELEFT-L ↔ OFFPA
 
 选中一根普通导线，按 `Alt+S` 或从 `Accessories > 快捷工具` 打开独立网络导航。鼠标可以移离导线。新版直接读取 Capture 的网络连接关系，已取消旧版右键菜单模拟和测试快捷键 `Alt+Shift+S`。
 
-窗口默认位于右下角。用「全部」「器件引脚」「网络」切换列表。「网络」显示跨页连接符，缺少跨页符时提供该页导线定位点。用方向键选行，双击或按 Enter 定位并缩放，Esc 关闭。切换工程或修改连接后，请重新选线查询。
+窗口默认位于 Capture 所在屏幕的右下角。用「全部」「器件引脚」「网络」切换列表。「网络」显示跨页连接符，缺少跨页符时提供该页导线定位点。用方向键选行，双击或按 Enter 定位并缩放，Esc 关闭。切换工程或修改连接后，请重新选线查询。
 
 查询范围为同一原理图中的单根导线网络，按页码、位号和引脚号自然排序。总线和重复使用的层次原理图请使用 Capture 原生 Signals。
 
 ### 单击参数与鼠标导航
 
-参数预览只在原生单击完成事件后读取当前单个器件，无轮询、额外进程或设计写入。同一器件参数不变时不刷屏；字段/别名位于 `src/OrCADPartPreview.tcl` 的 `::PartPreview::Fields`，可按扩展指南在本机添加自定义项。公开版不包含组织专用属性键。
+参数预览只在单击完成后读取当前单个器件，无轮询、额外进程或设计写入。同一器件参数不变时不重复输出。物料编码读取 `Part Number` 或 `Part_Number`。厂家型号按顺序读取 `Manufacturer P/N`、`ManuFacturer P/N`、`MPN`、`Manufacturer Part Number` 等属性，显示第一个非空值。字段和别名位于 `src/OrCADPartPreview.tcl` 的 `::PartPreview::Fields`，可按扩展指南在本机添加自定义项。公开版不包含组织专用属性键。
 
 鼠标增强只作用于真实可见绘图区；项目树、表格、弹窗、其他软件及有修饰键时保留原操作。返回 Capture 绘图区无需先左键激活。平移受原生滚动范围限制，整页显示时可能无空间。
 
@@ -103,18 +103,19 @@ Capture 16.6 已实测独立窗口跨页导航与窗口关联。16.6 和 17.4 �
 17.4 曾报告全设计导出报错：
 
 ```text
-wrong # args: should be "::OrCADPinNetXlsx::WriteWorkbook pOutputFile pRows"
+wrong # args: should be "::OrCADQuickTools::PinNetXlsx::WriteWorkbook pOutputFile pRows"
 ```
 
 已在独立 Tcl 中复现：新版调用传三个参数，但运行时加载了只收两个参数的旧写入函数。它发生在写文件之前，不是 Excel 缺失或本次网络查询失败。具体哪个文件覆盖需检查该电脑的加载路径。
 
-在 Capture Command Window 执行只读检查：
+从 v0.26.3 起，所选器件和全设计导出都使用独立的写入模块。旧版独立脚本即使后加载，也不会覆盖新版的工作簿和表格生成函数。若仍看到上述错误，可在 Capture Command Window 检查实际加载的版本与写入函数。
 
 ```tcl
-puts [info args ::OrCADPinNetXlsx::WriteWorkbook]
+puts $::QuickToolsHelp::ToolsVersion
+puts [info args ::OrCADQuickTools::PinNetXlsx::WriteWorkbook]
 ```
 
-本版应输出 `pOutputFile pRows pTitle`。少了 pTitle 时，完整更新合并 TCL、排查重复旧模块并重启，不要只剪贴新功能或直接删第三个参数来绕过错误。
+本版应输出 `0.26.4` 和 `pOutputFile pRows pTitle`。如果命令不存在或版本不符，请检查当前 Capture 的自动加载目录，移出重复的旧版工具副本，完整更新后重启。仅删除第三个参数可能导致全设计表标题错误、同位号的不同单元被合并。
 
 | 问题 | 诊断位置 |
 | --- | --- |
