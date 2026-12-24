@@ -2,7 +2,7 @@
 
 OrCAD Capture 原理图快捷工具集。当前版本为 **v0.26.4（2026.12.14）**，安装需要 **TCL 和 EXE 两个文件**。
 
-[下载 2026.12.14 双文件安装包](downloads/OrCADQuickTools-2026.12.14-runtime.zip?raw=true) · [校验值与安装说明](downloads/README.md) · [中文快捷操作速查](快捷操作速查.md) · [扩展指南](EXTENDING.md)
+[GitHub 下载安装包](https://raw.githubusercontent.com/XiaoHang9527/orcad-capture-quick-tools/main/downloads/OrCADQuickTools-2026.12.14-runtime.zip) · [Gitee 下载安装包](https://gitee.com/xiaohang_hw/orcad-capture-quick-tools/raw/main/downloads/OrCADQuickTools-2026.12.14-runtime.zip) · [校验值与安装说明](downloads/README.md) · [中文快捷操作速查](快捷操作速查.md) · [扩展指南](EXTENDING.md)
 
 单选一根导线后按 `Alt+S`，直接在独立窗口查看器件引脚和跨页连接符。双击一行或按 Enter，即可跳转到目标页并选中对象。[更新记录](CHANGELOG.md)
 

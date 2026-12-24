@@ -2,7 +2,7 @@
 
 当前版本为 **v0.26.4（2026.12.14）**。本目录提供本版安装包与校验值。
 
-[下载 OrCADQuickTools-2026.12.14-runtime.zip](OrCADQuickTools-2026.12.14-runtime.zip?raw=true)
+[GitHub 下载安装包](https://raw.githubusercontent.com/XiaoHang9527/orcad-capture-quick-tools/main/downloads/OrCADQuickTools-2026.12.14-runtime.zip) · [Gitee 下载安装包](https://gitee.com/xiaohang_hw/orcad-capture-quick-tools/raw/main/downloads/OrCADQuickTools-2026.12.14-runtime.zip)
 
 压缩包内仅有两个文件：
 
