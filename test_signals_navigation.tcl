@@ -19,7 +19,9 @@ proc mockStatus {method args} {
     if {$method eq "OK"} {return $::statusReadable}
     error $method
 }
-proc DboTclHelper_sMakeCString {} {return mockCString}
+set ::liveStrings 0
+proc DboTclHelper_sMakeCString {} {incr ::liveStrings; return mockCString}
+proc DboTclHelper_sDeleteCString {text} {incr ::liveStrings -1}
 proc DboTclHelper_sGetConstCharPtr {text} {return $::text}
 proc wireA {method args} {return [wireMethod wireA $method $args]}
 proc wireB {method args} {return [wireMethod wireB $method $args]}
@@ -148,19 +150,22 @@ update idletasks
 settle
 assert {$::calls eq {{context wireA}} && [llength $::notices]==1} "Uncertain native menu action retried with 14844"
 assert {$::statuses==$::deleted} "DboState leaked"
-set items [::QuickToolsHelp::ShortcutItems]
-assert {[lindex [lindex $items end] 0] eq "Alt+S" && [lindex [lindex $items end] 2] eq "::NetNavigator::Run"} "Independent navigator missing"
-foreach item $items {
-    assert {[lindex $item 0] ne "Alt+Shift+S" && [lindex $item 2] ne "::SignalsNavigation::Run"} "Legacy binding present"
+assert {$::liveStrings == 0} "Wire name snapshots leaked temporary strings"
+foreach item [::QuickToolsHelp::ShortcutItems] {
+    set action([lindex $item 0]) [lindex $item 2]
 }
+assert {$action(Alt+S) eq "::NetNavigator::Run"} "Independent navigator missing"
+assert {$action(Alt+Shift+S) eq "::SignalsNavigation::Run"} "Native Signals shortcut missing"
+assert {[::SignalsNavigation::Shortcut] eq "Alt+Shift+S"} "Native Signals hint uses the independent shortcut"
 puts "PASS: helper errors/timeouts and old acknowledgement rejected; no fallback 14844; DB statuses released; no design writes"
 
 set ::contextResult signals-invoked-menu-open; set ::calls {}; set ::notices {}; set ::selection wireA
-::SignalsNavigation::Run
+$action(Alt+Shift+S)
 update idletasks
 settle
 assert {$::calls eq {{context wireA}} && [llength $::notices]==1 && !$::SignalsNavigation::Busy && $::SignalsNavigation::Pending eq ""} "Residual menu acknowledgement retried Signals or leaked state"
 assert {[string first "Signals \u5DF2\u8C03\u7528" [lindex $::notices 0]] >= 0} "Residual menu falsely reported failed action"
+assert {[string first "Alt+Shift+S" [lindex $::notices 0]] >= 0} "Wrong residual-menu shortcut"
 assert {[string first {no action retry} [join $::logs]] >= 0} "Residual menu cleanup diagnostic missing"
 set ::contextResult signals-invoked
 puts "PASS: Signals invoked with residual menu is acknowledged once; cleanup warning distinct from action failure"

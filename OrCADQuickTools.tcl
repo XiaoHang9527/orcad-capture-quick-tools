@@ -19,7 +19,7 @@
 # If editing this published file directly, sync edits into src before rebuilding.
 
 namespace eval ::QuickToolsHelp { variable ReleaseVersion 2026.12.14 }
-namespace eval ::QuickToolsHelp { variable ToolsVersion 0.26.4 }
+namespace eval ::QuickToolsHelp { variable ToolsVersion 0.26.5 }
 
 # ============================================================================
 # BEGIN MODULE: 01 CORE / ACTION REGISTRY / EDITING OPERATIONS / HELP
@@ -38,6 +38,7 @@ namespace eval ::QuickToolsHelp { variable ToolsVersion 0.26.4 }
 # Alt+F10: reset Page Number and Page Count only.
 # Alt+R: move selected misplaced references into the current page range.
 # Alt+S: list connected pins and off-page connectors directly from Capture.
+# Alt+Shift+S: invoke Capture Signals via the selected wire's context menu.
 
 package require Tcl 8.4
 set ::QuickToolsDboLoadFailed [catch {package require DboTclWriteBasic 16.3.0} ::QuickToolsDboLoadResult]
@@ -221,11 +222,14 @@ proc ::OrCADQuickTools::ActionDefinitions {} {
             "::PageReferenceFix::Enabler" "::PageReferenceFix::Run" "Schematic"] \
         [list "Navigate Schematic Net Connections" "Alt+S" \
             "\u72EC\u7ACB\u7F51\u7EDC\u5BFC\u822A\uFF08\u5F15\u811A\u548C\u8DE8\u9875\u8FDE\u63A5\u7B26\uFF09" \
-            "::SignalsNavigation::Enabler" "::NetNavigator::Run" "Schematic"]]
+            "::SignalsNavigation::Enabler" "::NetNavigator::Run" "Schematic"] \
+        [list "Open Native Wire Signals Menu" "Alt+Shift+S" \
+            "\u8C03\u7528\u53F3\u952E\u83DC\u5355 Signals\uFF08\u9F20\u6807\u505C\u5728\u6240\u9009\u5BFC\u7EBF\u4E0A\uFF09" \
+            "::SignalsNavigation::Enabler" "::SignalsNavigation::Run" "Schematic"]]
 }
 
 # -----------------------------------------------------------------------------
-# Shared wire selection and legacy Signals controller (not registered).
+# Shared wire selection and native Signals controller.
 # The companion opens the REAL RMB menu and invokes its accessible Signals item.
 # Do not dispatch 14844 after the helper: that would run the action twice.
 # A returned menu action is NOT a readback of the Signals result pane.
@@ -255,8 +259,15 @@ proc ::SignalsNavigation::Log {message} {
     puts "Signals navigation: $message"
 }
 
+proc ::SignalsNavigation::Shortcut {} {
+    foreach item [::QuickToolsHelp::ShortcutItems] {
+        if {[lindex $item 2] eq "::SignalsNavigation::Run"} {return [lindex $item 0]}
+    }
+    return "Signals"
+}
+
 proc ::SignalsNavigation::Notice {message} {
-    catch {tk_messageBox -type ok -icon warning -title "Signals - Alt+S" -message $message}
+    catch {tk_messageBox -type ok -icon warning -title "Signals - [Shortcut]" -message $message}
 }
 
 proc ::SignalsNavigation::SelectedWire {} {
@@ -285,11 +296,7 @@ proc ::SignalsNavigation::Snapshot {} {
         if {![$status OK]} {error "Cannot read selected wire identity"}
         if {![string is integer -strict $id] || $id < 0} {error "Cannot identify selected wire"}
         set netName ""
-        catch {
-            set text [DboTclHelper_sMakeCString]
-            $object GetNetName $text
-            set netName [DboTclHelper_sGetConstCharPtr $text]
-        }
+        catch {set netName [::QuickToolsDbo::String $object GetNetName]}
         # Only identities/strings cross an idle callback, not a wire pointer.
         set snapshot [list $page $id $netName]
     } message]
@@ -311,7 +318,7 @@ proc ::SignalsNavigation::Run {args} {
     if {[catch {SelectedWire} message]} {
         Log "Rejected: $message"
         # Usage belongs in Alt+F1, not in a modal dialog on first use.
-        Log "Usage: select one scalar wire, keep the pointer on it, then press Alt+S; see Alt+F1"
+        Log "Usage: select one scalar wire, keep the pointer on it, then press [Shortcut]; see Alt+F1"
         return
     }
     if {[catch {set snapshot [Snapshot]} message]} {
@@ -400,7 +407,7 @@ proc ::SignalsNavigation::PollContext {snapshot resultFile attempt} {
     if {$result ne "signals-invoked" && $result ne "signals-invoked-menu-open"} {
         if {$result eq ""} {set result "Context helper timed out; update BOTH runtime files"}
         Log "Native Signals action not confirmed: $result"
-        Notice "Signals \u83DC\u5355\u64CD\u4F5C\u672A\u786E\u8BA4\u5B8C\u6210\u3002\n\u8BF7\u5355\u51FB\u9009\u4E2D\u5BFC\u7EBF\uFF0C\u9F20\u6807\u505C\u7559\u5728\u8BE5\u5BFC\u7EBF\u4E0A\uFF0C\u518D\u6309 Alt+S\u3002\n\u66F4\u65B0\u65F6\u8BF7\u540C\u65F6\u66FF\u6362 TCL \u548C EXE\uFF0C\u7136\u540E\u91CD\u542F Capture\u3002\n$result"
+        Notice "Signals \u83DC\u5355\u64CD\u4F5C\u672A\u786E\u8BA4\u5B8C\u6210\u3002\n\u8BF7\u5355\u51FB\u9009\u4E2D\u5BFC\u7EBF\uFF0C\u9F20\u6807\u505C\u7559\u5728\u8BE5\u5BFC\u7EBF\u4E0A\uFF0C\u518D\u6309 [Shortcut]\u3002\n\u66F4\u65B0\u65F6\u8BF7\u540C\u65F6\u66FF\u6362 TCL \u548C EXE\uFF0C\u7136\u540E\u91CD\u542F Capture\u3002\n$result"
         return
     }
     if {![StillSelected $snapshot]} {
@@ -411,7 +418,7 @@ proc ::SignalsNavigation::PollContext {snapshot resultFile attempt} {
     Log "Request acknowledgement after [expr {[clock clicks -milliseconds]-$RequestStarted}] ms"
     if {$result eq "signals-invoked-menu-open"} {
         Log "Signals invoked once, but its popup is still visible; no action retry"
-        Notice "Signals \u5DF2\u8C03\u7528\uFF0C\u4F46\u53F3\u952E\u83DC\u5355\u672A\u81EA\u52A8\u6536\u8D77\u3002\n\u8BF7\u6309 Esc \u5173\u95ED\u83DC\u5355\uFF0C\u65E0\u9700\u91CD\u590D\u6267\u884C Alt+S\u3002\n\u8BF7\u63D0\u4F9B OrCADSignalsNavigation-native.log \u4EE5\u4FBF\u5206\u6790\u3002"
+        Notice "Signals \u5DF2\u8C03\u7528\uFF0C\u4F46\u53F3\u952E\u83DC\u5355\u672A\u81EA\u52A8\u6536\u8D77\u3002\n\u8BF7\u6309 Esc \u5173\u95ED\u83DC\u5355\uFF0C\u65E0\u9700\u91CD\u590D\u6267\u884C [Shortcut]\u3002\n\u8BF7\u63D0\u4F9B OrCADSignalsNavigation-native.log \u4EE5\u4FBF\u5206\u6790\u3002"
     }
 }
 

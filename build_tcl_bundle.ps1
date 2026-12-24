@@ -3,7 +3,7 @@
 param([switch]$Check, [switch]$ListModules, [switch]$PrintVersion)
 $ErrorActionPreference = 'Stop'
 $releaseVersion = '2026.12.14'
-$quickToolsVersion = '0.26.4'
+$quickToolsVersion = '0.26.5'
 if ($PrintVersion) { $releaseVersion; return }
 $modules = @(
     @{ File = 'OrCADQuickTools.core.tcl'; Title = '01 CORE / ACTION REGISTRY / EDITING OPERATIONS / HELP' },

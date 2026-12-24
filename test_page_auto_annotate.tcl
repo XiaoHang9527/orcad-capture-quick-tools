@@ -483,8 +483,8 @@ set ::IterDefs_SCHEMATICS 1
 puts "PASS: project dialog re-entry and missing database API diagnostics"
 
 ::QuickToolsHelp::AddAccessoryMenus
-if {[llength $::accessoryMenus] != 14} {
-    error "Expected 12 shortcuts plus mouse navigation and part preview toggles, got [llength $::accessoryMenus]"
+if {[llength $::accessoryMenus] != 15} {
+    error "Expected 13 shortcuts plus mouse navigation and part preview toggles, got [llength $::accessoryMenus]"
 }
 if {[lindex [lindex $::accessoryMenus end-1] 2] ne "::QuickToolsHelp::Invoke ::OrCADQuickTools::ToggleWheelZoom"} {
     error "Missing mouse navigation toggle menu callback"
@@ -498,15 +498,15 @@ if {[lindex [lindex $::accessoryMenus end] 2] ne "::QuickToolsHelp::Invoke ::Par
 if {[string first "\u6309\u4F4F\u53F3\u952E\u62D6\u52A8" [::QuickToolsHelp::ShortcutText]] < 0} {
     error "Right-drag pan help missing"
 }
-foreach lMenuItem [lrange $::accessoryMenus 0 11] {
+foreach lMenuItem [lrange $::accessoryMenus 0 12] {
     if {[lindex $lMenuItem 0] ne $::QuickToolsHelp::MenuName ||
         [string first "Alt+" [lindex $lMenuItem 1]] < 0} {
         error "Invalid Quick Tools menu item: $lMenuItem"
     }
 }
-set lExpectedHotkeys {Alt+F1 Alt+F2 Alt+F3 Alt+F5 Alt+F6 Alt+Shift+F6 Alt+F7 Alt+F8 Alt+F9 Alt+F10 Alt+R Alt+S}
+set lExpectedHotkeys {Alt+F1 Alt+F2 Alt+F3 Alt+F5 Alt+F6 Alt+Shift+F6 Alt+F7 Alt+F8 Alt+F9 Alt+F10 Alt+R Alt+S Alt+Shift+S}
 set lMenuHotkeys {}
-foreach lMenuItem [lrange $::accessoryMenus 0 11] {
+foreach lMenuItem [lrange $::accessoryMenus 0 12] {
     if {![regexp {((?:Ctrl\+)?Alt\+(?:Shift\+)?[A-Z][0-9]*)$} [lindex $lMenuItem 1] lHotkey]} {
         error "Missing shortcut at end of menu label: $lMenuItem"
     }
@@ -516,7 +516,7 @@ if {$lMenuHotkeys ne $lExpectedHotkeys} {
     error "Quick Tools menu order: expected $lExpectedHotkeys, got $lMenuHotkeys"
 }
 set lHelpHotkeys {}
-foreach lLine [lrange [split [::QuickToolsHelp::ShortcutText] "\n"] 0 11] {
+foreach lLine [lrange [split [::QuickToolsHelp::ShortcutText] "\n"] 0 12] {
     if {![regexp {^((?:Ctrl\+)?Alt\+(?:Shift\+)?[A-Z][0-9]*)[ ]+} $lLine lMatch lHotkey]} {
         error "Missing shortcut at start of help line: $lLine"
     }

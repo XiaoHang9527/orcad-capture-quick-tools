@@ -1,12 +1,12 @@
 # 最新双文件安装包
 
-当前版本为 **v0.26.4（2026.12.14）**。本目录提供本版安装包与校验值。
+当前版本为 **v0.26.5（2026.12.14）**。本目录提供本版安装包与校验值。
 
-[GitHub 下载安装包](https://raw.githubusercontent.com/XiaoHang9527/orcad-capture-quick-tools/main/downloads/OrCADQuickTools-2026.12.14-runtime.zip) · [Gitee 下载安装包](https://gitee.com/xiaohang_hw/orcad-capture-quick-tools/raw/main/downloads/OrCADQuickTools-2026.12.14-runtime.zip)
+[GitHub 下载安装包](https://raw.githubusercontent.com/XiaoHang9527/orcad-capture-quick-tools/main/downloads/OrCADQuickTools-2026.12.14-runtime.zip?v=0.26.5) · [Gitee 下载安装包](https://gitee.com/xiaohang_hw/orcad-capture-quick-tools/raw/main/downloads/OrCADQuickTools-2026.12.14-runtime.zip?v=0.26.5)
 
 压缩包内仅有两个文件：
 
-- `OrCADQuickTools.tcl`：12 个快捷键、精简中文帮助、参数预览和全部导出/编辑模块；全设计导出使用独立的 XLSX 写入模块，单击预览可显示厂家型号。
+- `OrCADQuickTools.tcl`：13 个快捷键、精简中文帮助、参数预览和全部导出/编辑模块；全设计导出使用独立的 XLSX 写入模块，单击预览可显示厂家型号。
 - `OrCADWheelZoom.exe` 提供滚轮、右键平移及独立导航窗口关联，文件版本 `0.26.2.0`。
 
 公开版只配置通用属性，不含组织专用属性名、实际工程、BOM、日志、截图、备份或测试脚本。本机专用配置请另行保管。
@@ -16,7 +16,7 @@
 1. 保存设计并关闭 Capture，备份原工具及本机自定义配置。
 2. 将两个文件放入**实际运行版本**的 `tools\capture\tclscripts\capAutoLoad`，不要放到另一套 16.6/17.4 路径。
 3. 移出本工具旧独立模块、重命名备份；勿删除 Capture 自带脚本，也不要把 src/source/test 文件放进自动加载目录。
-4. 两文件配套更新后重启，按 Alt+F1 核对版本。单选导线后按 **Alt+S** 打开独立网络导航。全设计导出为 **Alt+Shift+F6**，所选器件导出仍为 Alt+F6。
+4. 两文件配套更新后重启，按 Alt+F1 核对版本。单选导线后按 **Alt+S** 打开独立网络导航。鼠标停在所选导线上时，按 **Alt+Shift+S** 通过右键菜单调用 Signals。全设计导出为 **Alt+Shift+F6**，所选器件导出仍为 Alt+F6。
 
 如果全设计导出报 WriteWorkbook 参数数量错误，在 Capture 中执行：
 

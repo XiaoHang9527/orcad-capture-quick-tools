@@ -1,8 +1,8 @@
 # OrCAD Capture Quick Tools
 
-OrCAD Capture 原理图快捷工具集。当前版本为 **v0.26.4（2026.12.14）**，安装需要 **TCL 和 EXE 两个文件**。
+OrCAD Capture 原理图快捷工具集。当前版本为 **v0.26.5（2026.12.14）**，安装需要 **TCL 和 EXE 两个文件**。
 
-[GitHub 下载安装包](https://raw.githubusercontent.com/XiaoHang9527/orcad-capture-quick-tools/main/downloads/OrCADQuickTools-2026.12.14-runtime.zip) · [Gitee 下载安装包](https://gitee.com/xiaohang_hw/orcad-capture-quick-tools/raw/main/downloads/OrCADQuickTools-2026.12.14-runtime.zip) · [校验值与安装说明](downloads/README.md) · [中文快捷操作速查](快捷操作速查.md) · [扩展指南](EXTENDING.md)
+[GitHub 下载安装包](https://raw.githubusercontent.com/XiaoHang9527/orcad-capture-quick-tools/main/downloads/OrCADQuickTools-2026.12.14-runtime.zip?v=0.26.5) · [Gitee 下载安装包](https://gitee.com/xiaohang_hw/orcad-capture-quick-tools/raw/main/downloads/OrCADQuickTools-2026.12.14-runtime.zip?v=0.26.5) · [校验值与安装说明](downloads/README.md) · [中文快捷操作速查](快捷操作速查.md) · [扩展指南](EXTENDING.md)
 
 单选一根导线后按 `Alt+S`，直接在独立窗口查看器件引脚和跨页连接符。双击一行或按 Enter，即可跳转到目标页并选中对象。[更新记录](CHANGELOG.md)
 
@@ -10,7 +10,7 @@ OrCAD Capture 原理图快捷工具集。当前版本为 **v0.26.4（2026.12.14�
 
 ## 本版内容
 
-- **12 个快捷键**，注册、菜单与帮助共享同一配置表。全设计 PIN—网络导出使用 `Alt+Shift+F6`；`Alt+F6` 仍只导出所选器件。
+- **13 个快捷键**，注册、菜单与帮助共享同一配置表。全设计 PIN—网络导出使用 `Alt+Shift+F6`，`Alt+F6` 仍只导出所选器件。
 - 全设计导出遍历当前 DSN 的所有原理图页，兼容未连接引脚的 NULL 与 1021/1043 状态。两种导出均使用工具内独立的 XLSX 写入模块，避免与旧脚本冲突。
 - 跨页图形切换 **0.2.5**：补齐查库时的原生会话 Tcl 包装与预检，不删除或缓存借用会话。
 - 单击器件时，日志显示位号、Value、封装、描述、物料编码、厂家和厂家型号，自动跳过空字段。公开版只有通用字段，可在本机配置自定义属性。
@@ -33,6 +33,7 @@ OrCAD Capture 原理图快捷工具集。当前版本为 **v0.26.4（2026.12.14�
 | `Alt+F10` | 重置 Page Number / Page Count，不改位号 | 当前设计全部页 |
 | `Alt+R` | 修正新增器件位号到当前页号段，其他器件不动 | 所选器件 |
 | `Alt+S` | 独立网络导航，查看引脚及跨页连接符 | 单选一根导线 |
+| `Alt+Shift+S` | 通过右键菜单调用 Capture 的 Signals | 单选一根导线，鼠标停在该导线上 |
 | 直接滚动鼠标滚轮 | 上滚放大、下滚缩小，无需 Ctrl | 可见绘图区 |
 | 按住右键拖动 | 画布跟随鼠标平移，松开停止 | 可见绘图区 |
 | 单击器件本体 | 在 Command Window / Session Log 显示参数 | 单个器件 |
@@ -82,7 +83,9 @@ OrCAD Capture 原理图快捷工具集。当前版本为 **v0.26.4（2026.12.14�
 
 Alt+F5 须选符号本体，不是名称文字。支持 `OFFPAGELEFT-L ↔ OFFPAGELEFT-R`、`OFFPAGELEFT/L ↔ OFFPAGELEFT/R`；不增加任意自定义符号配对。只切换图形，保留网络名称/连接点，不修改引脚电气类型或刷新跨页引用页码。失败恢复提示仍保留；恢复失败时勿保存测试副本，应重开备份。
 
-选中一根普通导线，按 `Alt+S` 或从 `Accessories > 快捷工具` 打开独立网络导航。鼠标可以移离导线。新版直接读取 Capture 的网络连接关系，已取消旧版右键菜单模拟和测试快捷键 `Alt+Shift+S`。
+选中一根普通导线，按 `Alt+S` 或从 `Accessories > 快捷工具` 打开独立网络导航。鼠标可以移离导线。
+
+如需 Capture 的 Signals，请把鼠标停在单选的导线上，按 `Alt+Shift+S`。辅助程序会打开右键菜单并选择 Signals，菜单可能短暂显示。
 
 窗口默认位于 Capture 所在屏幕的右下角。用「全部」「器件引脚」「网络」切换列表。「网络」显示跨页连接符，缺少跨页符时提供该页导线定位点。用方向键选行，双击或按 Enter 定位并缩放，Esc 关闭。切换工程或修改连接后，请重新选线查询。
 
@@ -115,7 +118,7 @@ puts $::QuickToolsHelp::ToolsVersion
 puts [info args ::OrCADQuickTools::PinNetXlsx::WriteWorkbook]
 ```
 
-本版应输出 `0.26.4` 和 `pOutputFile pRows pTitle`。如果命令不存在或版本不符，请检查当前 Capture 的自动加载目录，移出重复的旧版工具副本，完整更新后重启。仅删除第三个参数可能导致全设计表标题错误、同位号的不同单元被合并。
+本版应输出 `0.26.5` 和 `pOutputFile pRows pTitle`。如果命令不存在或版本不符，请检查当前 Capture 的自动加载目录，移出重复的旧版工具副本，完整更新后重启。仅删除第三个参数可能导致全设计表标题错误、同位号的不同单元被合并。
 
 | 问题 | 诊断位置 |
 | --- | --- |
@@ -123,13 +126,14 @@ puts [info args ::OrCADQuickTools::PinNetXlsx::WriteWorkbook]
 | 所选器件导出失败 | `%TEMP%\OrCADPinNetExport.log` |
 | 跨页图形替换 | `%TEMP%\OrCADOffPageToggle.log` |
 | 鼠标导航 | `%TEMP%\OrCADWheelZoom-<PID>.log` 和 `OrCADWheelZoom-<PID>-controller.log` |
+| 右键菜单 Signals | %TEMP%\OrCADSignalsNavigation.log 和 %TEMP%\OrCADSignalsNavigation-native.log |
 | 独立网络导航 | Capture 命令窗口的 `Net navigator` 提示，窗口关联日志 `%TEMP%\OrCADNetNavigator.log` |
 
 反馈请提供软件版本、步骤、预期/实际结果及脱敏日志，不公开工程、BOM、截图或专用物料信息。
 
 ## 资源占用与开发
 
-网络查询按快捷键触发。窗口需要额外关联时，辅助程序处理完即退出。鼠标增强使用常驻辅助程序，可在快捷工具菜单关闭。
+独立网络查询按快捷键触发。首次使用右键菜单 Signals 时启动辅助进程，后续调用复用该进程，关闭 Capture 后退出。窗口需要额外关联时，辅助程序处理完即退出。鼠标增强使用常驻辅助程序，可在快捷工具菜单关闭。
 
 源码分七个 Tcl 模块，运行时不依赖独立源码文件：
 
