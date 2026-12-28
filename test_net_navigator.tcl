@@ -117,3 +117,11 @@ assert {[lindex [::NetNavigator::Layout {-1920 0 0 1040} {} 8 27 178] 2] eq "640
 assert {[lindex [::NetNavigator::Layout $upper [list $upper 680 385 50 40] 8 27 178] 2] eq "680x385+2153+-499"} "Wrong-screen geometry restored"
 assert {[lindex [::NetNavigator::Layout {1890 -2164 5730 -100} {} 16 54 356] 2] eq "1280x680+4386+-908"} "Double-scaled coordinates"
 puts "PASS: monitor work area, negative coordinates, DPI and saved placement"
+
+# Wrap a native diagnostic without translating away its original text.
+proc GetSelectedObjects {} {error "Native selection error (status 123)"}
+proc tk_messageBox {args} {set ::netDialog [lindex $args [expr {[lsearch -exact $args -message] + 1}]]}
+::NetNavigator::Run
+assert {[string first "\u65E0\u6CD5\u6253\u5F00\u7F51\u7EDC\u5BFC\u822A" $::netDialog] >= 0 &&
+        [string first "Native selection error (status 123)" $::netDialog] >= 0} "Navigation dialog lost localization or native detail"
+puts "PASS: navigation error has a Chinese explanation and native diagnostic"

@@ -176,7 +176,7 @@ proc ::NetNavigator::OwnerResult {channel w id} {
     set failed [catch {close $channel} message]
     if {![winfo exists $w] || [winfo id $w] ne $id} {return}
     set owned [expr {!$failed}]
-    if {$failed} {puts "Net navigator: owner verification failed: $message"}
+    if {$failed} {puts "\u7F51\u7EDC\u5BFC\u822A\u672A\u80FD\u786E\u8BA4\u7A97\u53E3\u5DF2\u5173\u8054\u5230 Capture\u3002$message"}
 }
 
 proc ::NetNavigator::Attach {w} {
@@ -186,11 +186,11 @@ proc ::NetNavigator::Attach {w} {
     if {[llength [info commands ::SetAppWindowAsParent]] && [llength [info commands ::GetParent]]} {
         if {[catch {
             set frame [::GetParent [winfo id $w]]
-            if {$frame == 0} {error "Missing navigator frame"}
+            if {$frame == 0} {error "\u627E\u4E0D\u5230\u5BFC\u822A\u7A97\u53E3\u7684\u5916\u6846\u3002"}
             ::SetAppWindowAsParent $frame
             set owner [::GetParent $frame]
             set owned [expr {$owner ne "" && $owner != 0}]
-        } message]} {puts "Net navigator: Capture ownership unavailable: $message"}
+        } message]} {puts "\u7F51\u7EDC\u5BFC\u822A\u65E0\u6CD5\u901A\u8FC7 Capture \u5173\u8054\u7A97\u53E3\uFF0C\u5C06\u5C1D\u8BD5\u4F7F\u7528\u8F85\u52A9\u7A0B\u5E8F\u3002$message"}
     }
     if {$owned} {return}
     # Let the UI pump messages while Windows establishes the owner relationship.
@@ -201,7 +201,7 @@ proc ::NetNavigator::Attach {w} {
         fconfigure $channel -blocking 0
         fileevent $channel readable [list ::NetNavigator::OwnerResult $channel $w $id]
     } message]} {
-        puts "Net navigator: could not attach to Capture: $message"
+        puts "\u7F51\u7EDC\u5BFC\u822A\u65E0\u6CD5\u5C06\u7A97\u53E3\u5173\u8054\u5230 Capture\u3002$message"
     }
 }
 
@@ -220,7 +220,10 @@ proc ::NetNavigator::Jump {} {
     set id [winfo id $window]
     foreach {origin rows} $current break
     set failed [catch {Navigate $origin [lindex $rows $index]} result]
-    if {$failed} {puts "Net navigator: $result"}
+    if {$failed} {
+        set result "\u5B9A\u4F4D\u5931\u8D25\u3002$result"
+        puts "\u7F51\u7EDC\u5BFC\u822A\uFF1A$result"
+    }
     if {[winfo exists $window] && [winfo id $window] eq $id} {
         $window.status configure -text $result -fg [expr {$failed ? "#a22b20" : "#225b44"}]
         # An owned window already stays above Capture. Raising and focusing
@@ -461,8 +464,8 @@ proc ::NetNavigator::Run {args} {
         set data [Query $wire]
         Display $data
     } message]} {
-        puts "Net navigator: $::errorInfo"
+        puts "\u7F51\u7EDC\u5BFC\u822A\u6253\u5F00\u5931\u8D25\u3002$::errorInfo"
         catch {destroy $window}
-        tk_messageBox -icon warning -type ok -title "\u7F51\u7EDC\u5BFC\u822A" -message $message
+        tk_messageBox -icon warning -type ok -title "\u7F51\u7EDC\u5BFC\u822A" -message "\u65E0\u6CD5\u6253\u5F00\u7F51\u7EDC\u5BFC\u822A\u3002\n$message"
     }
 }

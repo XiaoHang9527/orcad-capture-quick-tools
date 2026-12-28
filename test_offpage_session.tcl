@@ -72,18 +72,18 @@ foreach bad {missing NULL {}} {
     if {$bad ne "missing"} {set ::DboSession_s_pDboSession $bad}
     set count [llength $::gets]
     assert {[catch {::OffPageDirection::Resolve design {page} $::sourcePath OFFPAGELEFT-R} why]} "Absent session was accepted"
-    assert {[string first {Capture session} $why]>=0 && [llength $::gets]==$count} "Absent session was used or unclear error returned"
+    assert {[string first "Capture \u4F1A\u8BDD" $why]>=0 && [llength $::gets]==$count} "Absent session was used or unclear error returned"
 }
 set ::DboSession_s_pDboSession _unbound_p_DboSession
 foreach mode {fail noop} {
     set ::mode $mode; set count [llength $::gets]
     assert {[catch {::OffPageDirection::Resolve design {page} $::sourcePath OFFPAGELEFT-R} why]} "Wrapper failure was ignored"
-    assert {[string first {Capture session} $why]>=0 && [llength $::gets]==$count} "Failed wrapper reached GetLib"
+    assert {[string first "Capture \u4F1A\u8BDD" $why]>=0 && [llength $::gets]==$count} "Failed wrapper reached GetLib"
 }
 set ::mode normal
 rename DboSession savedSessionConstructor
 assert {[catch {::OffPageDirection::Resolve design {page} $::sourcePath OFFPAGELEFT-R} why]} "Missing wrapper API was accepted"
-assert {[string first {Capture session} $why]>=0} "Missing API error is unclear"
+assert {[string first "Capture \u4F1A\u8BDD" $why]>=0} "Missing API error is unclear"
 rename savedSessionConstructor DboSession
 set ::mode getfail
 set ::DboSession_s_pDboSession _sessionA_p_DboSession
@@ -120,7 +120,7 @@ set ::cachedSource OFFPAGELEFT-L; set ::cached 1
 set ::DboSession_s_pDboSession _still_unbound_p_DboSession
 set ::mode fail; set ::writes 0; set ::unselects 0
 set count [llength $::gets]
-assert {[catch {::OffPageDirection::Execute} why] && [string first {Capture session} $why]>=0} "Execute did not reject broken session"
+assert {[catch {::OffPageDirection::Execute} why] && [string first "Capture \u4F1A\u8BDD" $why]>=0} "Execute did not reject broken session"
 assert {$::writes==0 && $::unselects==0 && [llength $::gets]==$count} "Session failure mutated design or selection"
 file delete $::sourcePath
 file delete $root

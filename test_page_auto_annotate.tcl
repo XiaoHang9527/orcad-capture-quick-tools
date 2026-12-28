@@ -38,7 +38,10 @@ proc GetActivePage {} {return page1}
 proc tk_messageBox {args} {
     set ::lastDialog [lindex $args [expr {[lsearch $args -message] + 1}]]
     set index [lsearch $args -type]
-    if {$index >= 0 && [lindex $args [expr {$index+1}]] eq "okcancel"} {return ok}
+    if {$index >= 0 && [lindex $args [expr {$index+1}]] eq "okcancel"} {
+        set ::lastConfirmation $::lastDialog
+        if {[info exists ::cancelAnnotation] && $::cancelAnnotation} {return cancel}
+    }
     return ok
 }
 set ::DboSession_s_pDboSession session
@@ -219,6 +222,8 @@ if {[::PageAutoAnnotate::CompareNaturalPageNames P01 P1] != 0} {
 }
 puts "PASS: natural name comparison"
 if {[catch {::PageAutoAnnotate::RunPageNumbers} failure]} {error "RunPageNumbers crashed: $failure"}
+if {[string first "\u4EC5\u91CD\u7F6E\u9875\u7801" $::lastConfirmation] < 0 || [string first "\u4E0D\u4FEE\u6539\u5668\u4EF6\u4F4D\u53F7" $::lastConfirmation] < 0 ||
+    [string first "\u9875\u7801\u548C\u603B\u9875\u6570\u5DF2\u66F4\u65B0" $::lastDialog] < 0} {error "Localized page-number confirmation or result missing"}
 if {$::references(part1) ne "R20" || $::references(part2) ne "R50"} {
     error "Page-number reset changed component references"
 }
@@ -287,6 +292,8 @@ if {$::pageNumbers(page1)!=28 || $::pageNumbers(page2)!=28 ||
     error "Rollback failed: pages=[array get ::pageNumbers], refs=[array get ::references]"
 }
 puts "PASS: rollback after title-block failure"
+if {[string first "\u91CD\u7F6E\u9875\u7801\u5931\u8D25" $::lastDialog] < 0 || [string first "\u6062\u590D\u5931\u8D25\u9879\u6570\uFF1A0" $::lastDialog] < 0 ||
+    [string first "Page Count" $::lastDialog] < 0} {error "Localized rollback diagnosis lost field or count"}
 
 array set ::pageNumbers {page1 28 page2 28}
 array set ::pageCounts {page1 33 page2 33}
@@ -427,7 +434,7 @@ foreach spec {
     set ::packageFor(part2) $pkgB
     set before $::referenceWrites
     ::PageAutoAnnotate::RunCurrent
-    if {$::referenceWrites != $before || [string first "No changes were made" $::lastDialog] < 0} {
+    if {$::referenceWrites != $before || [string first "\u672A\u4F5C\u4EFB\u4F55\u4FEE\u6539" $::lastDialog] < 0} {
         error "Ambiguous multi-unit reference reached the write phase: $spec"
     }
 }
@@ -443,7 +450,7 @@ if {[lsort [list $::references(part1) $::references(part2)]] ne {R101 R102}} {
 array set ::references {part1 TP101A part2 TP?}
 ::PageAutoAnnotate::RunCurrent
 if {$::references(part1) ne "TP101A" || $::references(part2) ne "TP102" ||
-    [string first "Skipped references: 1" $::lastDialog] < 0 ||
+    [string first "\u4FDD\u7559\u539F\u4F4D\u53F7\uFF1A1 \u4E2A" $::lastDialog] < 0 ||
     [string first TP101A $::lastDialog] < 0} {
     error "A preserved suffix should reserve its number and be reported without stopping other parts"
 }
@@ -451,14 +458,14 @@ array set ::references {part1 R? part2 R?}
 set ::packageFor(part1) NULL
 ::PageAutoAnnotate::RunAll
 if {$::references(part1) ne "R?" || $::references(part2) ne "R101" ||
-    [string first "Package size could not be verified" $::lastDialog] < 0} {
+    [string first "\u65E0\u6CD5\u6838\u5B9E\u672A\u7F16\u53F7\u5668\u4EF6\u7684\u5355\u5143\u6570\u91CF" $::lastDialog] < 0} {
     error "An unreadable package should preserve only the unnumbered part"
 }
 set ::partsByPage(page1) part1
 set before $::referenceWrites
 ::PageAutoAnnotate::RunAll
-if {$::referenceWrites != $before || [string first "No references were changed" $::lastDialog] < 0 ||
-    [string first "Skipped references: 1" $::lastDialog] < 0} {
+if {$::referenceWrites != $before || [string first "\u672A\u4FEE\u6539\u4EFB\u4F55\u4F4D\u53F7" $::lastDialog] < 0 ||
+    [string first "\u4FDD\u7559\u539F\u4F4D\u53F7\uFF1A1 \u4E2A" $::lastDialog] < 0} {
     error "All-skipped design should report that no references were changed"
 }
 array set ::partsByPage {page1 part1 page2 part2}
@@ -476,7 +483,7 @@ rename ::TitleBlockSync::PromptDialog {}
 rename ::TitleBlockSync::NativePromptDialog ::TitleBlockSync::PromptDialog
 
 unset ::IterDefs_SCHEMATICS
-if {![catch {::QuickToolsDbo::SchematicMode} why] || [string first "schematic database iterator is unavailable" $why] < 0} {
+if {![catch {::QuickToolsDbo::SchematicMode} why] || [string first "\u65E0\u6CD5\u8BBF\u95EE\u539F\u7406\u56FE\u6570\u636E\u5E93" $why] < 0} {
     error "Missing Capture dependency lacked a diagnostic"
 }
 set ::IterDefs_SCHEMATICS 1
@@ -529,3 +536,176 @@ if {[string first "\u7ED9\u6240\u9009\u5668\u4EF6" [::QuickToolsHelp::ShortcutTe
     error "Shortcut help was not translated to Chinese"
 }
 puts "PASS: shortcut help menu entries"
+
+# Capture actual Command Window messages before the host encodes stdout.
+proc recordAnnotationLog {command operation} {
+    lappend ::annotationLog [lindex $command end]
+}
+proc runCurrentWithLog {} {
+    set ::annotationLog {}
+    set ::lastDialog ""
+    trace add execution puts enter recordAnnotationLog
+    set failed [catch {::PageAutoAnnotate::RunCurrent} reason]
+    trace remove execution puts enter recordAnnotationLog
+    if {$failed} {error $reason}
+}
+proc assertLoggedSkip {ref page} {
+    foreach line [split [join $::annotationLog "\n"] "\n"] {
+        if {[string first $ref $line] >= 0 && [string first $page $line] >= 0 &&
+            [regexp {[\u4e00-\u9fff]} $line]} {return}
+    }
+    error "Missing Chinese skip message for $ref on $page: $::annotationLog"
+}
+
+array set ::visibleNumbers {page1 3 page2 4}
+array set ::pageNames {page1 P03 page2 {P04. Power}}
+array set ::packageFor {part1 singlePackage part2 singlePackage}
+array set ::unit {part1 {} part2 {}}
+set ::occurrenceMode 0
+set points {}
+for {set i 1} {$i <= 99} {incr i} {
+    set id point$i
+    interp alias {} $id {} mockPart $id
+    set ::references($id) TP$i
+    set ::coordinates($id) [list [expr {10*$i}] 20]
+    set ::packageFor($id) singlePackage
+    set ::unit($id) ""
+    lappend points $id
+}
+set ::partsByPage(page1) [lrange $points 0 8]
+set ::partsByPage(page2) part2
+set ::references(part2) TP309
+runCurrentWithLog
+set actual {}
+foreach part $::partsByPage(page1) {lappend actual $::references($part)}
+if {$actual ne {TP301 TP302 TP303 TP304 TP305 TP306 TP307 TP308 TP310} ||
+    $::references(part2) ne "TP309"} {
+    error "Alt+F8 did not work around TP309 on page 4: $actual / $::references(part2) / $::lastDialog"
+}
+assertLoggedSkip TP309 "P04. Power"
+puts "PASS: Alt+F8 skips TP309 and reports its owner page in Chinese"
+
+::PageAutoAnnotate::RunAll
+if {$::references(point9) ne "TP309" || $::references(part2) ne "TP401"} {
+    error "Alt+F9 must be able to reclaim TP309 when both pages are in scope"
+}
+puts "PASS: Alt+F9 can reuse a number vacated by another page"
+
+# In-scope swaps are legal. Only the two consecutive off-page numbers are reserved.
+set ::partsByPage(page1) {point1 point2 point3}
+set ::partsByPage(page2) {part1 part2}
+array set ::references {point1 TP302 point2 TP301 point3 TP7 part1 TP303 part2 TP304}
+runCurrentWithLog
+if {[list $::references(point1) $::references(point2) $::references(point3) \
+         $::references(part1) $::references(part2)] ne {TP301 TP302 TP305 TP303 TP304}} {
+    error "Alt+F8 blocked a local swap or failed to skip consecutive off-page references"
+}
+foreach ref {TP303 TP304} {assertLoggedSkip $ref "P04. Power"}
+puts "PASS: local reference swaps and consecutive off-page reservations"
+
+array set ::partsByPage {page1 part1 page2 part2}
+array set ::references {part1 TP7 part2 TP302}
+array set ::occurrenceReferences {occ1 TP7 occ2 TP301}
+set ::occurrenceMode 1
+runCurrentWithLog
+if {[list $::references(part1) $::occurrenceReferences(occ1) $::references(part2) $::occurrenceReferences(occ2)]
+    ne {TP303 TP303 TP302 TP301}} {
+    error "Both off-page instance and occurrence aliases must remain reserved"
+}
+foreach ref {TP301 TP302} {assertLoggedSkip $ref "P04. Power"}
+set ::occurrenceMode 0
+puts "PASS: off-page instance and occurrence aliases are both protected and logged"
+
+# The very last candidate is taken. Do not write the first 98 planned targets.
+set ::partsByPage(page1) $points
+foreach part $points {set ::references($part) TP?}
+set ::references(part2) TP399
+set before $::referenceWrites
+runCurrentWithLog
+if {$::referenceWrites != $before || ![regexp {[\u4e00-\u9fff]} $::lastDialog] ||
+    [string first TP $::lastDialog] < 0 || [string first "\u9700\u8981 99 \u4E2A\uFF0C\u53EF\u7528 98 \u4E2A" $::lastDialog] < 0 ||
+    [string first "\u672A\u4FEE\u6539\u4EFB\u4F55\u4F4D\u53F7" $::lastDialog] < 0} {
+    error "Exhausted TP range should stop before writing and report a Chinese error: $::lastDialog"
+}
+assertLoggedSkip TP399 "P04. Power"
+puts "PASS: exhausted page range stops before any writes with a Chinese message"
+
+# Session Log is optional. Here the mock CString is the original Tcl string.
+set ::annotationSession {}
+proc DboState_WriteToSessionLog {text} {lappend ::annotationSession $text}
+array set ::partsByPage {page1 {point1 point2} page2 {part1 part2}}
+array set ::references {point1 TP9 point2 R9 part1 tp301 part2 TP307}
+set ::pageNames(page2) "P04. \u7535\u6E90 \[A\]"
+set ::lastConfirmation ""
+set ::cancelAnnotation 1
+runCurrentWithLog
+unset ::cancelAnnotation
+if {$::referenceWrites != $before || [string first "\u8DF3\u8FC7\u5DF2\u5360\u7528\u7684\u4F4D\u53F7\uFF1A1 \u4E2A" $::lastConfirmation] < 0 ||
+    [string first "\u5DF2\u53D6\u6D88" [join $::annotationLog]] < 0} {
+    error "Cancellation did not preserve the design or report the preview: $::lastDialog"
+}
+assertLoggedSkip TP301 $::pageNames(page2)
+set expected "\u4F4D\u53F7\u91CD\u6392\u9884\u89C8\uFF1A\u8DF3\u8FC7 TP301\uFF0C\u5DF2\u7531\u7B2C 4 \u9875\uFF08$::pageNames(page2)\uFF09\u5360\u7528\u3002"
+if {$::annotationSession ne [list $expected]} {
+    error "Unexpected Session Log, including possible unused TP307: $::annotationSession"
+}
+puts "PASS: cancel writes nothing; both logs report just the encountered number and exact owner page"
+
+proc DboState_WriteToSessionLog {text} {error "Session Log unavailable"}
+runCurrentWithLog
+assertLoggedSkip TP301 $::pageNames(page2)
+if {$::references(point1) ne "TP302" || $::references(point2) ne "R301" ||
+    $::references(part1) ne "tp301" || $::references(part2) ne "TP307" ||
+    [string first "\u8DF3\u8FC7\u5DF2\u5360\u7528\u7684\u4F4D\u53F7\uFF1A1 \u4E2A" $::lastDialog] < 0} {
+    error "Session Log failure or wrong cross-prefix reservation: $::lastDialog"
+}
+rename DboState_WriteToSessionLog {}
+puts "PASS: independent prefixes and case-insensitive reservations with Session Log unavailable"
+
+# Exercise the same entry points as the NC, reference and title-block actions.
+proc GetSelectedObjects {} {return part1}
+set ::partsByPage(page1) part1
+set ::references(part1) TP?
+::PageReferenceFix::Run
+if {[string first "\u90E8\u5206\u4F4D\u53F7\u672A\u80FD\u4FEE\u6B63" $::lastDialog]<0 || [string first "\u6821\u9A8C\u5931\u8D25\uFF1A1" $::lastDialog]<0} {
+    error "Selected reference warning was not localized"
+}
+set ::references(part1) TP21
+::PageReferenceFix::Run
+if {$::references(part1) ne "TP301"} {error "Selected reference no longer corrected"}
+set ::lastDialog ""
+::NCValuePrefix::Run
+if {[string first "\u90E8\u5206\u5668\u4EF6\u672A\u80FD\u66F4\u65B0" $::lastDialog]<0} {error "NC read failure was not localized"}
+set ::lastDialog ""
+set ::value 10K
+proc part1 {method args} {
+    if {$method eq "GetPartValue"} {set ::stringBuffer $::value; return status}
+    if {$method eq "SetPartValue"} {set ::value [lindex $args 0]; return status}
+    error $method
+}
+::NCValuePrefix::Run
+if {$::value ne "NC,10K"} {error "NC literal prefix changed"}
+::NCValuePrefix::Remove
+if {$::value ne "10K" || $::lastDialog ne ""} {error "NC removal changed or successful operation showed a popup"}
+puts "PASS: NC and selected-reference actions report failures in Chinese and retain identifiers"
+
+proc ::TitleBlockSync::PromptProjectName {} {return "\u6D4B\u8BD5\u9879\u76EE"}
+proc ::QuickToolsDbo::String {obj method args} {
+    if {$method eq "GetName"} {return $::pageNames($obj)}
+    error "Unexpected read: $method"
+}
+set ::writes {}
+proc ::TitleBlockSync::WriteProperty {obj field value} {
+    lappend ::writes [list $obj $field $value]
+    return 1
+}
+set ::cancelAnnotation 1
+::TitleBlockSync::Run
+unset ::cancelAnnotation
+if {[llength $::writes] || [string first "\u66F4\u65B0\u5F53\u524D\u8BBE\u8BA1\u7684\u6240\u6709\u6807\u9898\u680F" $::lastConfirmation]<0 ||
+    [string first "\u6D4B\u8BD5\u9879\u76EE" $::lastConfirmation]<0} {error "Title block confirmation failed or cancel wrote data"}
+::TitleBlockSync::Run
+if {[llength $::writes]!=4 || [lsearch -exact $::writes [list blockpage1 Doc "\u6D4B\u8BD5\u9879\u76EE"]]<0 ||
+    [lsearch -exact $::writes [list blockpage2 Title $::pageNames(page2)]]<0 ||
+    [string first "\u6807\u9898\u680F\u540C\u6B65\u5B8C\u6210" $::lastDialog]<0} {error "Localized sync changed Doc/Title or did not show the result"}
+puts "PASS: Chinese title-block confirmation, cancellation and completion preserve Doc and Title"

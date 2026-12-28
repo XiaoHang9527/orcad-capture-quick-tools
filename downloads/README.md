@@ -1,8 +1,8 @@
 # 最新双文件安装包
 
-当前版本为 **v0.26.5（2026.12.14）**。本目录提供本版安装包与校验值。
+当前版本为 **v0.26.7（2026.12.28）**。本版支持在当前页重排时跳过其他页面已占用的位号，操作提示和常见报错改为中文。
 
-[GitHub 下载安装包](https://raw.githubusercontent.com/XiaoHang9527/orcad-capture-quick-tools/main/downloads/OrCADQuickTools-2026.12.14-runtime.zip?v=0.26.5) · [Gitee 下载安装包](https://gitee.com/xiaohang_hw/orcad-capture-quick-tools/raw/main/downloads/OrCADQuickTools-2026.12.14-runtime.zip?v=0.26.5)
+[GitHub 下载安装包](https://raw.githubusercontent.com/XiaoHang9527/orcad-capture-quick-tools/main/downloads/OrCADQuickTools-2026.12.28-runtime.zip?v=0.26.7) · [Gitee 下载安装包](https://gitee.com/xiaohang_hw/orcad-capture-quick-tools/raw/main/downloads/OrCADQuickTools-2026.12.28-runtime.zip?v=0.26.7)
 
 压缩包内仅有两个文件：
 
@@ -28,7 +28,7 @@ puts [info args ::OrCADQuickTools::PinNetXlsx::WriteWorkbook]
 
 ## SHA-256
 
-打包脚本自动生成 [安装 ZIP 校验值](OrCADQuickTools-2026.12.14-runtime.zip.sha256) 和 [解压后两个文件的校验值](OrCADQuickTools-2026.12.14-files.sha256)。
+打包脚本自动生成 [安装 ZIP 校验值](OrCADQuickTools-2026.12.28-runtime.zip.sha256) 和 [解压后两个文件的校验值](OrCADQuickTools-2026.12.28-files.sha256)。
 
 ## 验证范围
 

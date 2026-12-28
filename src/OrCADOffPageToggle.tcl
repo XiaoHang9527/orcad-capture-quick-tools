@@ -23,7 +23,7 @@ proc ::OffPageDirection::Check {s stage} {
             set details [DboTclHelper_sGetConstCharPtr $msg]
         }
         ::QuickToolsDbo::FreeStrings [list $msg]
-        error "$stage: $details (code [$s Code])"
+        error "$stage \u8C03\u7528\u5931\u8D25\uFF08\u9519\u8BEF\u7801 [$s Code]\uFF09\u3002$details"
     }
 }
 # DboState is mutable. A completed iterator leaves code 1022 (normal EOF),
@@ -61,7 +61,7 @@ proc ::OffPageDirection::SetPropertyVerified {o name value} {
     ::QuickToolsDbo::FreeStrings $pointers
     if {![Null $status]} {catch {$status -delete}}
     if {$code} {error $message}
-    if {[PropertyValue $o $name] ne $value} {error "Property value not retained: $name"}
+    if {[PropertyValue $o $name] ne $value} {error "\u672A\u80FD\u4FDD\u7559\u5C5E\u6027 $name \u7684\u503C\u3002"}
 }
 proc ::OffPageDirection::XY {p} {
     list [DboTclHelper_sGetCPointX $p] [DboTclHelper_sGetCPointY $p]
@@ -78,12 +78,14 @@ proc ::OffPageDirection::Target {name} {
         OFFPAGELEFT-R {return OFFPAGELEFT-L}
         OFFPAGELEFT/L {return OFFPAGELEFT/R}
         OFFPAGELEFT/R {return OFFPAGELEFT/L}
-        default {error "Unsupported off-page symbol: $name"}
+        default {error "\u6682\u4E0D\u652F\u6301\u8DE8\u9875\u7B26\u53F7 $name\u3002\u8BF7\u9009\u62E9 OFFPAGELEFT-L\u3001OFFPAGELEFT-R\u3001OFFPAGELEFT/L \u6216 OFFPAGELEFT/R\u3002"}
     }
 }
-proc ::OffPageDirection::Log {message} {
+proc ::OffPageDirection::Log {message {summary ""}} {
     variable LogFile
-    catch {puts "Off-page toggle: $message"}
+    # The console gets a readable summary. Keep native details and traces in the log.
+    if {$summary eq ""} {set summary $message}
+    catch {puts "\u8DE8\u9875\u7B26\u53F7\uFF1A$summary"}
     if {$LogFile ne ""} {
         set f ""
         catch {
@@ -103,7 +105,7 @@ proc ::OffPageDirection::Connectors {page} {
     set s [DboState]
     set it [$page NewOffPageConnectorsIter $s]
     Check $s NewOffPageConnectorsIter
-    if {[Null $it]} {error "Cannot enumerate off-page connectors"}
+    if {[Null $it]} {error "\u65E0\u6CD5\u8BFB\u53D6\u672C\u9875\u7684\u8DE8\u9875\u8FDE\u63A5\u7B26\u3002"}
     set result {}
     set code [catch {
         for {set o [Next $it NextOffPageConnector]} {![Null $o]} {set o [Next $it NextOffPageConnector]} {
@@ -118,14 +120,14 @@ proc ::OffPageDirection::Pages {design} {
     set s [DboState]
     set views [$design NewViewsIter $s [::QuickToolsDbo::SchematicMode]]
     Check $s NewViewsIter
-    if {[Null $views]} {error "Cannot enumerate design schematics"}
+    if {[Null $views]} {error "\u65E0\u6CD5\u8BFB\u53D6\u8BBE\u8BA1\u4E2D\u7684\u539F\u7406\u56FE\u3002"}
     set result {}
     set pages NULL
     set code [catch {
         for {set v [Next $views NextView]} {![Null $v]} {set v [Next $views NextView]} {
             set sch [DboViewToDboSchematic $v]
             set pages [Read $sch NewPagesIter]
-            if {[Null $pages]} {error "Cannot enumerate schematic pages"}
+            if {[Null $pages]} {error "\u65E0\u6CD5\u8BFB\u53D6\u539F\u7406\u56FE\u9875\u9762\u3002"}
             for {set p [Next $pages NextPage]} {![Null $p]} {set p [Next $pages NextPage]} {lappend result $p}
             delete_DboSchematicPagesIter $pages
             set pages NULL
@@ -149,20 +151,20 @@ proc ::OffPageDirection::CurrentSession {} {
     # not necessarily a callable Tcl object until DboSession -this wraps it.
     # Never construct a new native session, retain it globally, or delete it.
     if {![info exists ::DboSession_s_pDboSession] || [Null $::DboSession_s_pDboSession]} {
-        error "Capture session is unavailable. Save your work and restart Capture before retrying."
+        error "\u5F53\u524D Capture \u4F1A\u8BDD\u4E0D\u53EF\u7528\u3002\u8BF7\u4FDD\u5B58\u5DE5\u4F5C\u5E76\u91CD\u542F Capture \u540E\u518D\u8BD5\u3002"
     }
     set session $::DboSession_s_pDboSession
     if {[namespace which -command $session] eq ""} {
         if {![llength [info commands DboSession]]} {
-            error "Capture session cannot be initialized: DboSession wrapper API is unavailable. Restart Capture before retrying."
+            error "\u65E0\u6CD5\u521D\u59CB\u5316 Capture \u4F1A\u8BDD\uFF0C\u7F3A\u5C11 DboSession \u63A5\u53E3\u3002\u8BF7\u91CD\u542F Capture \u540E\u518D\u8BD5\u3002"
         }
         if {[catch {DboSession -this $session} why]} {
-            error "Capture session initialization failed: $why. No off-page symbols were replaced."
+            error "Capture \u4F1A\u8BDD\u521D\u59CB\u5316\u5931\u8D25\uFF0C\u672A\u66FF\u6362\u4EFB\u4F55\u8DE8\u9875\u7B26\u53F7\u3002\n$why"
         }
         if {[namespace which -command $session] eq ""} {
-            error "Capture session is still not callable after initialization. Save your work and restart Capture before retrying."
+            error "\u521D\u59CB\u5316\u540E\u4ECD\u65E0\u6CD5\u4F7F\u7528 Capture \u4F1A\u8BDD\u3002\u8BF7\u4FDD\u5B58\u5DE5\u4F5C\u5E76\u91CD\u542F Capture \u540E\u518D\u8BD5\u3002"
         }
-        Log "Initialized current Capture session wrapper: $session"
+        Log "Initialized current Capture session wrapper: $session" "\u5DF2\u521D\u59CB\u5316 Capture \u4F1A\u8BDD\uFF08$session\uFF09\u3002"
     }
     return $session
 }
@@ -193,13 +195,13 @@ proc ::OffPageDirection::Resolve {design pages source target} {
         if {[catch {$session GetLib [DboTclHelper_sMakeCString $path] $s} lib]} {
             # Never retry an uncertain native call or silently substitute a
             # different session. All resolution remains before the first write.
-            error "Cannot read counterpart library $path using the current Capture session: $lib"
+            error "\u5F53\u524D Capture \u4F1A\u8BDD\u65E0\u6CD5\u8BFB\u53D6\u7B26\u53F7\u5E93 $path\u3002\n$lib"
         }
         if {[Null $lib] || ![$s Succeeded]} {continue}
         set sym [LibrarySymbol $lib $target]
         if {![Null $sym]} {return $sym}
     }
-    error "Cannot find counterpart $target in this design or its source library: $source. Place one counterpart from the same library first, then retry."
+    error "\u5728\u5F53\u524D\u8BBE\u8BA1\u53CA\u6E90\u5E93 $source \u4E2D\u5747\u672A\u627E\u5230\u914D\u5BF9\u7B26\u53F7 $target\u3002\u8BF7\u5148\u4ECE\u540C\u4E00\u7B26\u53F7\u5E93\u653E\u7F6E\u4E00\u4E2A $target\uFF0C\u518D\u91CD\u8BD5\u3002"
 }
 
 proc ::OffPageDirection::Basis {o} {
@@ -217,7 +219,7 @@ proc ::OffPageDirection::WireId {o} {
     Check $s GetWire
     if {[Null $wire]} {return ""}
     set id [$wire GetId $s]
-    Check $s "GetId (connected wire)"
+    Check $s "GetId\uFF08\u6240\u8FDE\u5BFC\u7EBF\uFF09"
     return $id
 }
 proc ::OffPageDirection::Snapshot {o} {
@@ -269,7 +271,7 @@ proc ::OffPageDirection::Snapshot {o} {
     return [array get r]
 }
 proc ::OffPageDirection::MirrorFlag {value} {
-    if {![string is boolean -strict $value]} {error "Unsupported native mirror value: $value"}
+    if {![string is boolean -strict $value]} {error "\u65E0\u6CD5\u8BC6\u522B\u955C\u50CF\u6807\u5FD7 $value\u3002"}
     return [expr {$value ? 1 : 0}]
 }
 
@@ -300,8 +302,11 @@ proc ::OffPageDirection::SetVerified {o setter getter value {kind scalar}} {
     } else {set after [Read $o $getter]}
     if {$getter eq "GetMirror"} {set after [MirrorFlag $after]}
     if {![$result Succeeded] && [$result Code] != 1} {Check $result $setter}
-    if {$after ne $value} {error "$setter not retained: expected=$value actual=$after code=[$result Code]"}
-    if {![$result Succeeded]} {Log "$setter code=[$result Code], verified actual value=$after"}
+    if {$after ne $value} {error "$setter \u5199\u5165\u540E\u6821\u9A8C\u5931\u8D25\uFF0C\u9884\u671F $value\uFF0C\u5B9E\u9645\u4E3A $after\uFF0C\u8FD4\u56DE\u7801\u4E3A [$result Code]\u3002"}
+    if {![$result Succeeded]} {
+        set statusCode [$result Code]
+        Log "$setter code=$statusCode, verified actual value=$after" "$setter \u8FD4\u56DE\u7801\u4E3A $statusCode\uFF0C\u5DF2\u6838\u5BF9\u5B9E\u9645\u503C $after\u3002"
+    }
 }
 proc ::OffPageDirection::Orient {o basis snapshot} {
     array set r $snapshot
@@ -315,12 +320,12 @@ proc ::OffPageDirection::Orient {o basis snapshot} {
     set actual [Basis $o]
     if {$actual eq $basis} {return}
     set opposite [list [Delta {0 0} [lindex $basis 0]] [Delta {0 0} [lindex $basis 1]]]
-    if {$actual ne $opposite} {error "Unsupported native mirror transform; stopping"}
+    if {$actual ne $opposite} {error "\u4E0D\u652F\u6301\u5F53\u524D\u7684\u955C\u50CF\u53D8\u6362\uFF0C\u5DF2\u505C\u6B62\u5207\u6362\u3002"}
     set rotations [list $::DboValue_NOROTATION $::DboValue_NINETY $::DboValue_ONEEIGHTY $::DboValue_TWOSEVENTY]
     set index [lsearch -exact $rotations $r(rotation)]
-    if {$index < 0} {error "Unknown saved rotation: $r(rotation)"}
+    if {$index < 0} {error "\u65E0\u6CD5\u8BC6\u522B\u539F\u65CB\u8F6C\u89D2\u5EA6 $r(rotation)\u3002"}
     SetVerified $o SetRotation GetRotation [lindex $rotations [expr {($index+2)%4}]]
-    if {[Basis $o] ne $basis} {error "Cannot preserve the connector's wire side at this orientation"}
+    if {[Basis $o] ne $basis} {error "\u5F53\u524D\u65B9\u5411\u4E0B\u65E0\u6CD5\u4FDD\u6301\u8FDE\u63A5\u7B26\u7684\u63A5\u7EBF\u4FA7\u4E0D\u53D8\u3002"}
 }
 proc ::OffPageDirection::RestoreProperties {o snapshot} {
     array set r $snapshot
@@ -337,9 +342,9 @@ proc ::OffPageDirection::RestoreProperties {o snapshot} {
         foreach {name xy rot color type font} $item break
         # Process every saved display property, including during recovery.
         # Do not let a failure on IREF prevent restoring the Name label.
-        if {[catch {RestoreDisplay $o $item} why]} {lappend failures "$name: $why"}
+        if {[catch {RestoreDisplay $o $item} why]} {lappend failures "$name\uFF1A$why"}
     }
-    if {[llength $failures]} {error "Display restoration failed: $failures"}
+    if {[llength $failures]} {error "\u663E\u793A\u5C5E\u6027\u6062\u590D\u5931\u8D25\u3002\n[join $failures "\n"]"}
 }
 proc ::OffPageDirection::RestoreDisplay {o item} {
         foreach {name xy rot color type font} $item break
@@ -351,15 +356,15 @@ proc ::OffPageDirection::RestoreDisplay {o item} {
             # for creation. No pointers owned by the deleted instance are used.
             set createStatus [DboState]
             set p [$o NewDisplayProp $createStatus [DboTclHelper_sMakeCString $name] [Point $xy] $rot $font $color]
-            if {[Null $p]} {error "Cannot recreate missing display property: $name"}
+            if {[Null $p]} {error "\u65E0\u6CD5\u91CD\u5EFA\u7F3A\u5931\u7684\u663E\u793A\u5C5E\u6027 $name\u3002"}
             Check $createStatus "NewDisplayProp $name"
             set lookupStatus [DboState]
             set retained [$o GetDisplayProp [DboTclHelper_sMakeCString $name] $lookupStatus]
-            Check $lookupStatus "Read recreated display property $name"
-            if {[Null $retained]} {error "Capture did not retain recreated display property: $name"}
+            Check $lookupStatus "GetDisplayProp\uFF08\u91CD\u5EFA\u540E\u56DE\u8BFB $name\uFF09"
+            if {[Null $retained]} {error "Capture \u672A\u4FDD\u7559\u91CD\u5EFA\u7684\u663E\u793A\u5C5E\u6027 $name\u3002"}
             set p $retained
             set created 1
-            Log "Recreated display property: $name"
+            Log "Recreated display property: $name" "\u5DF2\u91CD\u5EFA\u663E\u793A\u5C5E\u6027 $name\u3002"
         } else {Check $s "GetDisplayProp $name"}
         SetVerified $p SetLocation GetLocation $xy point
         SetVerified $p SetRotation GetRotation $rot
@@ -371,31 +376,31 @@ proc ::OffPageDirection::RestoreDisplay {o item} {
 proc ::OffPageDirection::Verify {o snapshot expected basis} {
     array set r $snapshot
     set s [DboState]
-    if {[Text $o GetName] ne $r(name)} {error "Net name did not survive replacement"}
-    if {![string equal -nocase [Text $o GetSourceSymbolName] $expected]} {error "Capture did not retain symbol $expected"}
-    if {[XY [Read $o GetOffsetHotSpot]] ne $r(hotspot)} {error "Connection point moved"}
-    if {[Basis $o] ne $basis} {error "Graphic orientation did not change as requested"}
-    if {[Read $o GetColor] ne $r(color)} {error "Connector color changed"}
+    if {[Text $o GetName] ne $r(name)} {error "\u66FF\u6362\u540E\u7F51\u7EDC\u540D\u79F0\u53D1\u751F\u53D8\u5316\u3002"}
+    if {![string equal -nocase [Text $o GetSourceSymbolName] $expected]} {error "Capture \u672A\u4FDD\u7559\u76EE\u6807\u7B26\u53F7 $expected\u3002"}
+    if {[XY [Read $o GetOffsetHotSpot]] ne $r(hotspot)} {error "\u8FDE\u63A5\u70B9\u4F4D\u7F6E\u53D1\u751F\u53D8\u5316\u3002"}
+    if {[Basis $o] ne $basis} {error "\u7B26\u53F7\u65B9\u5411\u672A\u6309\u9884\u671F\u5207\u6362\u3002"}
+    if {[Read $o GetColor] ne $r(color)} {error "\u8FDE\u63A5\u7B26\u989C\u8272\u53D1\u751F\u53D8\u5316\u3002"}
     if {[string equal -nocase $expected $r(source)] &&
         ([Read $o GetRotation] ne $r(rotation) || [MirrorFlag [Read $o GetMirror]] ne $r(mirror))} {
-        error "Original connector rotation or mirror flag changed"
+        error "\u539F\u8FDE\u63A5\u7B26\u7684\u65CB\u8F6C\u89D2\u5EA6\u6216\u955C\u50CF\u72B6\u6001\u53D1\u751F\u53D8\u5316\u3002"
     }
-    if {[WireId $o] ne $r(wire)} {error "Wire attachment changed"}
+    if {[WireId $o] ne $r(wire)} {error "\u8FDE\u63A5\u7B26\u6240\u8FDE\u7684\u5BFC\u7EBF\u53D1\u751F\u53D8\u5316\u3002"}
     foreach pair $r(users) {
-        if {[PropertyValue $o [lindex $pair 0]] ne [lindex $pair 1]} {error "User property did not survive: [lindex $pair 0]"}
+        if {[PropertyValue $o [lindex $pair 0]] ne [lindex $pair 1]} {error "\u672A\u80FD\u4FDD\u7559\u81EA\u5B9A\u4E49\u5C5E\u6027 [lindex $pair 0]\u3002"}
     }
     if {[info exists r(displayValues)]} {
         foreach pair $r(displayValues) {
-            if {[PropertyValue $o [lindex $pair 0]] ne [lindex $pair 1]} {error "Display backing value changed: [lindex $pair 0]"}
+            if {[PropertyValue $o [lindex $pair 0]] ne [lindex $pair 1]} {error "\u663E\u793A\u5C5E\u6027 [lindex $pair 0] \u7684\u539F\u59CB\u503C\u53D1\u751F\u53D8\u5316\u3002"}
         }
     }
     foreach item $r(display) {
         foreach {name xy rot color type font} $item break
         set p [$o GetDisplayProp [DboTclHelper_sMakeCString $name] $s]
-        if {[Null $p]} {error "Missing display property: $name"}
+        if {[Null $p]} {error "\u7F3A\u5C11\u663E\u793A\u5C5E\u6027 $name\u3002"}
         if {[XY [$p GetLocation $s]] ne $xy || [$p GetRotation $s] != $rot ||
             [$p GetColor $s] != $color || [$p GetDisplayType $s] != $type} {
-            error "Display property changed: $name"
+            error "\u663E\u793A\u5C5E\u6027 $name \u53D1\u751F\u53D8\u5316\u3002"
         }
         VerifyDisplayFont $p $font $name
     }
@@ -405,33 +410,33 @@ proc ::OffPageDirection::VerifyDisplayFont {property savedFont name} {
     set actualFont ""
     set code [catch {
         set lib [$property GetContainingLib]
-        if {[Null $lib]} {error "No font library available."}
+        if {[Null $lib]} {error "\u65E0\u6CD5\u8BFB\u53D6\u5B57\u4F53\u5E93\u3002"}
         set expected [$lib GetFontId $savedFont]
         set actualFont [DboTclHelper_sMakeLOGFONT]
         Check [$property GetFont $::DboLib_DEFAULT_FONT_PROPERTY $actualFont] "GetFont ($name)"
         set actual [$lib GetFontId $actualFont]
         if {![string is integer -strict $expected] || $expected < 0 ||
-            ![string is integer -strict $actual] || $actual < 0} {error "Font ID unavailable."}
+            ![string is integer -strict $actual] || $actual < 0} {error "\u65E0\u6CD5\u8BFB\u53D6\u5B57\u4F53 ID\u3002"}
     } message]
     if {$actualFont ne "" && [llength [info commands DboTclHelper_sDeleteLOGFONT]]} {
         catch {DboTclHelper_sDeleteLOGFONT $actualFont}
     }
     if {$code} {
-        Log "Display font verification unavailable for $name: $message"
+        Log "Display font verification unavailable for $name: $message" "\u65E0\u6CD5\u6838\u5B9E $name \u7684\u663E\u793A\u5B57\u4F53\u3002$message"
     } elseif {$expected != $actual} {
-        error "Display font changed for $name (expected ID $expected, read $actual)."
+        error "$name \u7684\u663E\u793A\u5B57\u4F53\u53D1\u751F\u53D8\u5316\uFF0C\u9884\u671F\u5B57\u4F53 ID \u4E3A $expected\uFF0C\u5B9E\u9645\u4E3A $actual\u3002"
     }
 }
 proc ::OffPageDirection::Replace {page object snapshot symbol name basis currentIdVar} {
     upvar 1 $currentIdVar currentId
     array set r $snapshot
     set s [DboState]
-    Log "Replacing id=$currentId name=$r(name) $r(source) -> $name"
+    Log "Replacing id=$currentId name=$r(name) $r(source) -> $name" "\u6B63\u5728\u5207\u6362 $r(name) \u7684\u65B9\u5411\uFF08$r(source) \u2192 $name\uFF09\u3002"
     # Native replacement owns the original object's lifetime. Never dereference
     # 'object' again after this call, even when Capture returns an error status.
     set fresh [$page ReplaceGraphicInst $object $symbol [DboTclHelper_sMakeCString $r(name)] $s]
-    if {[Null $fresh]} {error "Native ReplaceGraphicInst returned NULL"}
-    if {[$fresh GetObjectType] != 38} {error "Replacement is not an off-page connector"}
+    if {[Null $fresh]} {error "\u66FF\u6362\u7B26\u53F7\u5931\u8D25\uFF0CReplaceGraphicInst \u8FD4\u56DE NULL\u3002"}
+    if {[$fresh GetObjectType] != 38} {error "\u66FF\u6362\u540E\u8FD4\u56DE\u7684\u5BF9\u8C61\u4E0D\u662F\u8DE8\u9875\u8FDE\u63A5\u7B26\u3002"}
     set ns [DboGraphicInstanceToDboNetSymbolInstance $fresh]
     set o [DboNetSymbolInstanceToDboOffPageConnector $ns]
     set idStatus [DboState]
@@ -449,7 +454,7 @@ proc ::OffPageDirection::Replace {page object snapshot symbol name basis current
     RestoreProperties $o $snapshot
     DboTclHelper_sEvalPage $page
     Verify $o $snapshot $name $basis
-    Log "Verified id=$currentId name=$r(name) hotspot=$r(hotspot) symbol=$name"
+    Log "Verified id=$currentId name=$r(name) hotspot=$r(hotspot) symbol=$name" "\u5DF2\u6821\u9A8C $r(name) \u7684\u7B26\u53F7 $name \u548C\u8FDE\u63A5\u70B9 $r(hotspot)\uFF08ID $currentId\uFF09\u3002"
     return $o
 }
 
@@ -460,16 +465,16 @@ proc ::OffPageDirection::RestoreOriginal {page o saved idVar} {
     upvar 1 $idVar id
     array set r $saved
     set failures {}
-    if {[catch {SetVerified $o SetName GetName $r(name) text} why]} {lappend failures "name: $why"}
+    if {[catch {SetVerified $o SetName GetName $r(name) text} why]} {lappend failures "\u7F51\u7EDC\u540D\u79F0\uFF1A$why"}
     if {![string equal -nocase [Text $o GetSourceSymbolName] $r(source)]} {
         set s [DboState]
         set fresh [$page ReplaceGraphicInst $o $r(symbol) [DboTclHelper_sMakeCString $r(name)] $s]
         # Old o is invalid from this point. Never try it after a native failure.
-        if {[Null $fresh]} {error "RestoreGraphicInst returned NULL; cannot safely reuse original object"}
-        if {[$fresh GetObjectType] != 38} {error "Restoration did not return an off-page connector"}
+        if {[Null $fresh]} {error "\u6062\u590D\u539F\u7B26\u53F7\u65F6 ReplaceGraphicInst \u8FD4\u56DE NULL\uFF0C\u65E0\u6CD5\u5B89\u5168\u5730\u7EE7\u7EED\u4F7F\u7528\u539F\u5BF9\u8C61\u3002"}
+        if {[$fresh GetObjectType] != 38} {error "\u6062\u590D\u65F6\u8FD4\u56DE\u7684\u5BF9\u8C61\u4E0D\u662F\u8DE8\u9875\u8FDE\u63A5\u7B26\u3002"}
         set o [DboNetSymbolInstanceToDboOffPageConnector [DboGraphicInstanceToDboNetSymbolInstance $fresh]]
         set id [Read $o GetId]
-        if {[catch {Check $s "ReplaceGraphicInst (rollback)"} why]} {lappend failures $why}
+        if {[catch {Check $s "ReplaceGraphicInst\uFF08\u6062\u590D\u539F\u7B26\u53F7\uFF09"} why]} {lappend failures $why}
     }
     foreach action [list \
         [list SetVerified $o SetName GetName $r(name) text] \
@@ -481,19 +486,19 @@ proc ::OffPageDirection::RestoreOriginal {page o saved idVar} {
     }
     if {[catch {DboTclHelper_sEvalPage $page} why]} {lappend failures $why}
     if {[catch {Verify $o $saved $r(source) $r(basis)} why]} {lappend failures $why}
-    if {[llength $failures]} {error "Recovery errors: $failures"}
-    Log "RESTORED id=$id name=$r(name) symbol=$r(source) rotation=$r(rotation) mirror=$r(mirror) location=$r(location)"
+    if {[llength $failures]} {error "\u6062\u590D\u65F6\u51FA\u73B0\u9519\u8BEF\u3002\n[join $failures "\n"]"}
+    Log "RESTORED id=$id name=$r(name) symbol=$r(source) rotation=$r(rotation) mirror=$r(mirror) location=$r(location)" "\u5DF2\u6062\u590D $r(name) \u7684\u539F\u7B26\u53F7 $r(source)\uFF08ID $id\uFF09\u3002"
 }
 
 proc ::OffPageDirection::Execute {} {
     set page [GetActivePage]
-    if {[Null $page]} {error "Open a schematic page first"}
+    if {[Null $page]} {error "\u8BF7\u5148\u6253\u5F00\u539F\u7406\u56FE\u9875\u3002"}
     array set selected {}
     set s [DboState]
     foreach o [GetSelectedObjects] {
         if {[DboBaseObject_GetObjectType $o] == 38} {set selected([$o GetId $s]) 1}
     }
-    if {![array size selected]} {error "Select the off-page SYMBOL itself, not only its text, then press Alt+F5"}
+    if {![array size selected]} {error "\u8BF7\u9009\u4E2D\u8DE8\u9875\u7B26\u53F7\u672C\u4F53\uFF0C\u518D\u6309 Alt+F5\u3002\u4EC5\u9009\u4E2D\u7F51\u7EDC\u540D\u79F0\u65F6\u65E0\u6CD5\u5207\u6362\u65B9\u5411\u3002"}
     set design [$page GetContainingLib]
     set pages [Pages $design]
     set plan {}
@@ -503,17 +508,17 @@ proc ::OffPageDirection::Execute {} {
         set id [$o GetId $s]
         if {![info exists selected($id)]} {continue}
         if {[string equal -nocase [Text $o GetSourceSymbolName] O-L-I]} {incr skipped; continue}
-        if {[$o IsObjLocked]} {error "Selected off-page connector is locked: $id"}
+        if {[$o IsObjLocked]} {error "\u6240\u9009\u8DE8\u9875\u8FDE\u63A5\u7B26\u5DF2\u9501\u5B9A\uFF08ID $id\uFF09\u3002"}
         array set r [Snapshot $o]
-        Log "SNAPSHOT id=$id name=[list $r(name)] source=$r(source) rotation=$r(rotation) mirror=$r(mirror) location=$r(location) hotspot=$r(hotspot)"
+        Log "SNAPSHOT id=$id name=[list $r(name)] source=$r(source) rotation=$r(rotation) mirror=$r(mirror) location=$r(location) hotspot=$r(hotspot)" "\u5DF2\u8BB0\u5F55 $r(name) \u7684\u539F\u59CB\u72B6\u6001\uFF08ID $id\uFF0C\u7B26\u53F7 $r(source)\uFF09\u3002"
         set target [Target $r(source)]
         set key [list $r(library) $target]
         if {![info exists symbols($key)]} {set symbols($key) [Resolve $design $pages $r(library) $target]}
         set symbol $symbols($key)
         lappend plan [list $id [array get r] $symbol $target]
     }
-    if {[llength $plan] + $skipped != [array size selected]} {error "Selection is not confined to the current page"}
-    if {$skipped} {Log "Skipped $skipped O-L-I connector(s)"}
+    if {[llength $plan] + $skipped != [array size selected]} {error "\u8BF7\u4EC5\u9009\u62E9\u5F53\u524D\u9875\u4E0A\u7684\u8DE8\u9875\u8FDE\u63A5\u7B26\u3002"}
+    if {$skipped} {Log "Skipped $skipped O-L-I connector(s)" "\u5DF2\u8DF3\u8FC7 $skipped \u4E2A O-L-I \u8FDE\u63A5\u7B26\u3002"}
     if {![llength $plan]} {return}
     # The user explicitly requested direct execution, including the first use.
     # Backup/usage guidance is in Alt+F1; validation and recovery stay enabled.
@@ -530,7 +535,7 @@ proc ::OffPageDirection::Execute {} {
             foreach {currentId snapshot symbol target} $item break
             array set r $snapshot
             set o [$page GetOffPageConnectorFromID $currentId]
-            if {[Null $o]} {error "Selected object disappeared before replacement"}
+            if {[Null $o]} {error "\u66FF\u6362\u524D\u5DF2\u627E\u4E0D\u5230\u6240\u9009\u8FDE\u63A5\u7B26\uFF08ID $currentId\uFF09\u3002"}
             lappend journal [list $currentId $snapshot]
             set inFlight 1
             Replace $page $o $snapshot $symbol $target [Reflected $r(basis)] currentId
@@ -551,23 +556,23 @@ proc ::OffPageDirection::Execute {} {
             array set old $saved
             if {[catch {
                 set o [$page GetOffPageConnectorFromID $id]
-                if {[Null $o]} {error "Cannot locate replacement id=$id"}
+                if {[Null $o]} {error "\u627E\u4E0D\u5230\u66FF\u6362\u540E\u7684\u8FDE\u63A5\u7B26\uFF08ID $id\uFF09\u3002"}
                 if {[catch {Verify $o $saved $old(source) $old(basis)}]} {
                     RestoreOriginal $page $o $saved id
                 }
-            } why]} {lappend failures "$old(name): $why"}
+            } why]} {lappend failures "$old(name)\uFF1A$why"}
         }
         catch {DboTclHelper_sEvalPage $page}
         catch {Menu "View::Zoom::Redraw"}
-        catch {Log "FAILED: $details"}
+        catch {Log "FAILED: $details" "\u5207\u6362\u5931\u8D25\u3002$message"}
         if {[llength $failures]} {
-            Log "RESTORE FAILURES: $failures"
-            error "$message\n\nRESTORE FAILED: $failures\nClose this test copy WITHOUT saving and reopen your backup."
+            Log "RESTORE FAILURES: $failures" "\u539F\u7B26\u53F7\u672A\u80FD\u5168\u90E8\u6062\u590D\uFF0C\u8BF7\u52FF\u4FDD\u5B58\u3002"
+            error "\u6062\u590D\u539F\u7B26\u53F7\u5931\u8D25\uFF01\u8BF7\u52FF\u4FDD\u5B58\u5F53\u524D\u8BBE\u8BA1\u3002\u8BF7\u5173\u95ED\u8BBE\u8BA1\u540E\u91CD\u65B0\u6253\u5F00\u5907\u4EFD\u3002\n\n$message\n[join $failures "\n"]"
         }
-        error "$message\n\nProcessed connectors restored. No success reported."
+        error "$message\n\n\u5DF2\u6062\u590D\u5904\u7406\u8FC7\u7684\u8FDE\u63A5\u7B26\uFF0C\u672C\u6B21\u5207\u6362\u672A\u5B8C\u6210\u3002"
     }
     catch {Menu "View::Zoom::Redraw"}
-    Log "SUCCESS: changed=$changed; names, connection points and wire IDs verified"
+    Log "SUCCESS: changed=$changed; names, connection points and wire IDs verified" "\u5DF2\u5207\u6362 $changed \u4E2A\u8DE8\u9875\u7B26\u53F7\uFF0C\u5DF2\u6838\u5BF9\u7F51\u7EDC\u540D\u79F0\u3001\u8FDE\u63A5\u70B9\u548C\u5BFC\u7EBF ID\u3002"
 }
 proc ::OffPageDirection::Run {} {
     variable Busy
@@ -576,13 +581,13 @@ proc ::OffPageDirection::Run {} {
     set Busy 1
     set code [catch {
         set LogFile [::OrCADQuickTools::TempPath OrCADOffPageToggle.log]
-        Log "--- [clock format [clock seconds]] version=0.2.5 ---"
+        Log "--- [clock format [clock seconds]] version=0.2.5 ---" "\u5F00\u59CB\u68C0\u67E5\u6240\u9009\u7B26\u53F7\u3002"
         Execute
     } message]
     set Busy 0
     if {$code} {
-        catch {Log "ERROR: $message\n$::errorInfo"}
-        tk_messageBox -type ok -icon error -title "Off-page Toggle - Alt+F5" \
-            -message "\u8DE8\u9875\u7B26\u53F7\u66FF\u6362\u672A\u5B8C\u6210\uFF1A\n$message\n\n\u8BCA\u65AD\u65E5\u5FD7\uFF1A\n$LogFile"
+        catch {Log "ERROR: $message\n$::errorInfo" "$message"}
+        tk_messageBox -type ok -icon error -title "\u5207\u6362\u8DE8\u9875\u7B26\u53F7\u65B9\u5411 - Alt+F5" \
+            -message "\u8DE8\u9875\u7B26\u53F7\u65B9\u5411\u5207\u6362\u672A\u5B8C\u6210\u3002\n$message\n\n\u8BCA\u65AD\u65E5\u5FD7\n$LogFile"
     }
 }

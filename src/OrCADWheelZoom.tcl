@@ -41,16 +41,16 @@ proc ::OrCADWheel::Recover {reason} {
     if {$now - $RecoveryWindow >= 60} {set RecoveryWindow $now; set Recoveries 0}
     if {$Recoveries >= 3} {
         set NextRecovery [expr {$RecoveryWindow + 60}]
-        Log "Recovery throttled until $NextRecovery; reason=$reason"
+        Log "\u5DF2\u8FBE\u5230\u6BCF\u5206\u949F\u91CD\u8BD5\u4E0A\u9650\uFF0C\u4E0B\u6B21\u6062\u590D\u65F6\u95F4\u6233\u4E3A $NextRecovery\u3002\u539F\u56E0\uFF1A$reason"
         return
     }
     incr Recoveries
     set NextRecovery [expr {$now + 10}]
     set Running 0; set Recovering 1; set HealthFailures 0
-    Log "Recovery attempt=$Recoveries; reason=$reason"
+    Log "\u7B2C $Recoveries \u6B21\u5C1D\u8BD5\u6062\u590D\u9F20\u6807\u5BFC\u822A\u3002\u539F\u56E0\uFF1A$reason"
     if {[catch {RequestStop} err]} {
         set Recovering 0
-        Log "Recovery could not request stop: $err; retry remains enabled"
+        Log "\u65E0\u6CD5\u8BF7\u6C42\u505C\u6B62\u8F85\u52A9\u7A0B\u5E8F\uFF0C\u5C06\u7EE7\u7EED\u91CD\u8BD5\u3002$err"
     }
 }
 
@@ -84,11 +84,11 @@ proc ::OrCADWheel::StopFinished {failed message} {
     set StopChannel ""
     if {$failed} {
         set Recovering 0
-        Log "Helper exit not confirmed: $message"
-        catch {puts "Mouse navigation helper did not confirm shutdown. Diagnostic: $message"}
+        Log "\u672A\u80FD\u786E\u8BA4\u9F20\u6807\u5BFC\u822A\u8F85\u52A9\u7A0B\u5E8F\u5DF2\u9000\u51FA\u3002$message"
+        catch {puts "\u672A\u80FD\u786E\u8BA4\u9F20\u6807\u5BFC\u822A\u8F85\u52A9\u7A0B\u5E8F\u5DF2\u9000\u51FA\u3002$message"}
         if {!$Enabled || $StartNotify} {
-            catch {tk_messageBox -type ok -icon warning -title "Wheel Zoom" \
-                -message "The mouse navigation helper did not confirm shutdown.\n$message"}
+            catch {tk_messageBox -type ok -icon warning -title "\u9F20\u6807\u5BFC\u822A" \
+                -message "\u672A\u80FD\u786E\u8BA4\u9F20\u6807\u5BFC\u822A\u8F85\u52A9\u7A0B\u5E8F\u5DF2\u9000\u51FA\u3002\n$message"}
         }
         return
     }
@@ -100,11 +100,11 @@ proc ::OrCADWheel::StopFinished {failed message} {
         if {[catch {StartHelper $StartNotify} message]} {
             if {$Recovering} {
                 set Recovering 0
-                Log "Helper could not restart: $message"
+                Log "\u65E0\u6CD5\u91CD\u65B0\u542F\u52A8\u9F20\u6807\u5BFC\u822A\u8F85\u52A9\u7A0B\u5E8F\u3002$message"
             } else {Fail $message $StartNotify}
         }
     } else {
-        catch {puts "Wheel zoom disabled."}
+        catch {puts "\u9F20\u6807\u5BFC\u822A\u5DF2\u5173\u95ED\u3002"}
     }
 }
 
@@ -121,19 +121,19 @@ proc ::OrCADWheel::WriteText {path text} {
 
 proc ::OrCADWheel::Remember {value} {
     variable Preference
-    if {$Preference eq ""} {error "No writable directory for the mouse navigation preference."}
+    if {$Preference eq ""} {error "\u6CA1\u6709\u53EF\u5199\u76EE\u5F55\uFF0C\u65E0\u6CD5\u4FDD\u5B58\u9F20\u6807\u5BFC\u822A\u8BBE\u7F6E\u3002"}
     file mkdir [file dirname $Preference]
     ::OrCADWheel::WriteText $Preference $value
 }
 
 proc ::OrCADWheel::Fail {message notify} {
     variable LogFile; variable ControllerLogFile
-    Log "Startup failed: $message"
+    Log "\u9F20\u6807\u5BFC\u822A\u542F\u52A8\u5931\u8D25\u3002$message"
     catch {::OrCADWheel::Disable}
-    puts "Wheel zoom NOT running: $message; log=$LogFile"
+    puts "\u9F20\u6807\u5BFC\u822A\u672A\u542F\u52A8\u3002$message\n\u65E5\u5FD7\uFF1A$LogFile"
     if {$notify} {
-        catch {tk_messageBox -icon error -type ok -title "Wheel Zoom" \
-            -message "\u6EDA\u8F6E\u7F29\u653E\u672A\u80FD\u542F\u52A8\uFF1A\n$message\n\n\u65E5\u5FD7\uFF1A\n$ControllerLogFile\n$LogFile"}
+        catch {tk_messageBox -icon error -type ok -title "\u9F20\u6807\u5BFC\u822A" \
+            -message "\u9F20\u6807\u5BFC\u822A\u542F\u52A8\u5931\u8D25\u3002\n$message\n\n\u8BCA\u65AD\u65E5\u5FD7\uFF1A\n$ControllerLogFile\n$LogFile"}
     }
 }
 
@@ -153,21 +153,22 @@ proc ::OrCADWheel::CheckStarted {attempt notify} {
         }
     }
     if {[string match "running*" $status]} {
-        if {$Recovering} {Log "Recovery acknowledged; mouse navigation running"}
+        if {$Recovering} {Log "\u9F20\u6807\u5BFC\u822A\u5DF2\u6062\u590D\u8FD0\u884C\u3002"}
         set Recovering 0; set HealthFailures 0
         set Running 1
-        puts "Mouse navigation helper running: plain wheel zoom and direct right-button grab pan (no middle-button mode)."
+        puts "\u9F20\u6807\u5BFC\u822A\u5DF2\u5F00\u542F\u3002\u6EDA\u8F6E\u7F29\u653E\uFF0C\u6309\u4F4F\u53F3\u952E\u62D6\u52A8\u753B\u5E03\u3002"
         if {$notify} {
-            if {[catch {Remember 1} message]} {Log "Could not save preference: $message"}
+            if {[catch {Remember 1} message]} {Log "\u65E0\u6CD5\u4FDD\u5B58\u9F20\u6807\u5BFC\u822A\u8BBE\u7F6E\u3002$message"}
         }
         set ::OrCADWheel::StartNotify 0
         return
     }
     if {[string match "error:*" $status] || $status == "stopped" || $attempt >= 25} {
-        if {$status == "" || $status == "starting"} {set status "Helper startup timed out."}
+        if {$status == "" || $status == "starting"} {set status "\u8F85\u52A9\u7A0B\u5E8F\u542F\u52A8\u8D85\u65F6\u3002"}
+        if {$status == "stopped"} {set status "\u8F85\u52A9\u7A0B\u5E8F\u5DF2\u505C\u6B62\uFF08stopped\uFF09\u3002"}
         if {$Recovering} {
             set Recovering 0; set Running 0
-            Log "Recovery startup failed: $status; will retry with backoff"
+            Log "\u6062\u590D\u9F20\u6807\u5BFC\u822A\u5931\u8D25\uFF0C\u7A0D\u540E\u91CD\u8BD5\u3002$status"
             return
         }
         ::OrCADWheel::Fail $status $notify
@@ -188,7 +189,7 @@ proc ::OrCADWheel::Heartbeat {} {
     set Timer ""
     if {!$Enabled} {return}
     if {$StopChannel ne "" || $StateFile eq ""} {
-        if {$StopChannel eq ""} {Recover "Helper not running"}
+        if {$StopChannel eq ""} {Recover "\u8F85\u52A9\u7A0B\u5E8F\u672A\u8FD0\u884C\u3002"}
         set Timer [after 400 ::OrCADWheel::Heartbeat]
         return
     }
@@ -201,26 +202,26 @@ proc ::OrCADWheel::Heartbeat {} {
     } err]} {
         incr WriteFailures
         if {$WriteFailures == 1 || $WriteFailures % 25 == 0} {
-            Log "Controller write delayed count=$WriteFailures: $err; retry without disabling"
+            Log "\u5199\u5165\u9F20\u6807\u5BFC\u822A\u72B6\u6001\u5931\u8D25 $WriteFailures \u6B21\uFF0C\u5C06\u7EE7\u7EED\u91CD\u8BD5\u3002$err"
         }
         set Timer [after 400 ::OrCADWheel::Heartbeat]
         return
     }
-    if {$WriteFailures > 0} {Log "Controller writes resumed after $WriteFailures failures"; set WriteFailures 0}
+    if {$WriteFailures > 0} {Log "\u8FDE\u7EED\u5931\u8D25 $WriteFailures \u6B21\u540E\uFF0C\u72B6\u6001\u5199\u5165\u5DF2\u6062\u590D\u3002"; set WriteFailures 0}
     if {$Running && [catch {
-        if {[clock seconds] - [file mtime "$StateFile.status"] > 5} {error "Helper heartbeat expired."}
+        if {[clock seconds] - [file mtime "$StateFile.status"] > 5} {error "\u8F85\u52A9\u7A0B\u5E8F\u5FC3\u8DF3\u8D85\u65F6\u3002"}
         set status ""
         set status [::OrCADWheel::ReadText "$StateFile.status"]
         # An empty read may overlap the helper's small status write.
-        if {$status == "stopped" || [string match "error:*" $status]} {error "Helper is not running: $status"}
+        if {$status == "stopped" || [string match "error:*" $status]} {error "\u8F85\u52A9\u7A0B\u5E8F\u672A\u8FD0\u884C\u3002\u72B6\u6001\uFF1A$status"}
     } err]} {
         incr HealthFailures
-        if {$HealthFailures == 1} {Log "Helper health suspect: $err; confirming with repeated samples"}
+        if {$HealthFailures == 1} {Log "\u8F85\u52A9\u7A0B\u5E8F\u72B6\u6001\u5F02\u5E38\uFF0C\u6B63\u5728\u590D\u67E5\u3002$err"}
         if {$HealthFailures >= 3} {::OrCADWheel::Recover $err}
     } else {
         set HealthFailures 0
     }
-    if {!$Running && $CheckTimer eq ""} {::OrCADWheel::Recover "Helper not running"}
+    if {!$Running && $CheckTimer eq ""} {::OrCADWheel::Recover "\u8F85\u52A9\u7A0B\u5E8F\u672A\u8FD0\u884C\u3002"}
     set Timer [after 400 ::OrCADWheel::Heartbeat]
 }
 
@@ -232,9 +233,9 @@ proc ::OrCADWheel::Enable {{notify 0}} {
     if {$Enabled} {return}
     set Recovering 0; set Recoveries 0; set NextRecovery 0
     set WriteFailures 0; set HealthFailures 0
-    Log "Enable requested; notify=$notify"
+    Log "\u8BF7\u6C42\u5F00\u542F\u9F20\u6807\u5BFC\u822A\u3002notify=$notify"
     set helper [file join $Directory OrCADWheelZoom.exe]
-    if {![file exists $helper]} {error "Missing OrCADWheelZoom.exe; run build_wheel_zoom.ps1 first."}
+    if {![file exists $helper]} {error "\u627E\u4E0D\u5230 OrCADWheelZoom.exe\u3002\u8BF7\u5C06\u5B83\u548C OrCADQuickTools.tcl \u653E\u5728\u540C\u4E00\u76EE\u5F55\u3002"}
     set Enabled 1
     set Running 0
     set StartNotify $notify
@@ -252,7 +253,7 @@ proc ::OrCADWheel::Enable {{notify 0}} {
 proc ::OrCADWheel::StartHelper {notify} {
     variable Directory; variable StateFile; variable CheckTimer
     set path [::OrCADQuickTools::TempPath OrCADWheelZoom-[pid]-[clock clicks].state]
-    if {$path eq ""} {error "No writable temporary directory for mouse navigation."}
+    if {$path eq ""} {error "\u627E\u4E0D\u5230\u53EF\u4F9B\u9F20\u6807\u5BFC\u822A\u5199\u5165\u7684\u4E34\u65F6\u76EE\u5F55\u3002"}
     set StateFile $path
     set active 0
     catch {set active [expr {[IsSchematicViewActive] == 1}]}
@@ -269,7 +270,7 @@ proc ::OrCADWheel::Disable {} {
     variable Running
     variable CheckTimer
     variable Recovering
-    Log "Disable requested; enabled=$Enabled running=$Running"
+    Log "\u8BF7\u6C42\u5173\u95ED\u9F20\u6807\u5BFC\u822A\u3002enabled=$Enabled running=$Running"
     set Enabled 0
     set Running 0
     set Recovering 0
@@ -280,7 +281,7 @@ proc ::OrCADWheel::Disable {} {
 
 proc ::OrCADWheel::Toggle {} {
     variable Enabled
-    Log "User menu toggle; enabled=$Enabled"
+    Log "\u901A\u8FC7\u83DC\u5355\u5207\u6362\u9F20\u6807\u5BFC\u822A\u3002enabled=$Enabled"
     if {[catch {
         if {$Enabled} {
             set failed [catch {::OrCADWheel::Remember 0} preferenceError]
@@ -288,7 +289,7 @@ proc ::OrCADWheel::Toggle {} {
             if {$failed} {error $preferenceError}
         } else {::OrCADWheel::Enable 1}
     } err]} {
-        tk_messageBox -icon error -type ok -title "Wheel Zoom" -message $err
+        tk_messageBox -icon error -type ok -title "\u9F20\u6807\u5BFC\u822A" -message "\u5207\u6362\u9F20\u6807\u5BFC\u822A\u65F6\u53D1\u751F\u9519\u8BEF\u3002\n$err"
         return
     }
     # Successful enable/disable is quiet; usage is available in Alt+F1.

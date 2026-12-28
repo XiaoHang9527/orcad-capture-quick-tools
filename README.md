@@ -1,8 +1,8 @@
 # OrCAD Capture Quick Tools
 
-OrCAD Capture 原理图快捷工具集。当前版本为 **v0.26.5（2026.12.14）**，安装需要 **TCL 和 EXE 两个文件**。
+OrCAD Capture 原理图快捷工具集。当前版本为 **v0.26.7（2026.12.28）**，安装需要 **TCL 和 EXE 两个文件**。
 
-[GitHub 下载安装包](https://raw.githubusercontent.com/XiaoHang9527/orcad-capture-quick-tools/main/downloads/OrCADQuickTools-2026.12.14-runtime.zip?v=0.26.5) · [Gitee 下载安装包](https://gitee.com/xiaohang_hw/orcad-capture-quick-tools/raw/main/downloads/OrCADQuickTools-2026.12.14-runtime.zip?v=0.26.5) · [校验值与安装说明](downloads/README.md) · [中文快捷操作速查](快捷操作速查.md) · [扩展指南](EXTENDING.md)
+[GitHub 下载安装包](https://raw.githubusercontent.com/XiaoHang9527/orcad-capture-quick-tools/main/downloads/OrCADQuickTools-2026.12.28-runtime.zip?v=0.26.7) · [Gitee 下载安装包](https://gitee.com/xiaohang_hw/orcad-capture-quick-tools/raw/main/downloads/OrCADQuickTools-2026.12.28-runtime.zip?v=0.26.7) · [校验值与安装说明](downloads/README.md) · [中文快捷操作速查](快捷操作速查.md) · [扩展指南](EXTENDING.md)
 
 单选一根导线后按 `Alt+S`，直接在独立窗口查看器件引脚和跨页连接符。双击一行或按 Enter，即可跳转到目标页并选中对象。[更新记录](CHANGELOG.md)
 
@@ -10,6 +10,8 @@ OrCAD Capture 原理图快捷工具集。当前版本为 **v0.26.5（2026.12.14�
 
 ## 本版内容
 
+- `Alt+F8` 重排当前页时会跳过其他页面占用的位号，并在日志中列出位号、页码和页名。当前页号段不足时，工具会在写入前停止。
+- 工具的操作确认、进度、结果和常见错误提示使用中文。保留 Capture 属性原名、错误码和底层诊断信息，方便对照原理图和排查问题。导出的 Excel 表头和数据格式保持不变。
 - **13 个快捷键**，注册、菜单与帮助共享同一配置表。全设计 PIN—网络导出使用 `Alt+Shift+F6`，`Alt+F6` 仍只导出所选器件。
 - 全设计导出遍历当前 DSN 的所有原理图页，兼容未连接引脚的 NULL 与 1021/1043 状态。两种导出均使用工具内独立的 XLSX 写入模块，避免与旧脚本冲突。
 - 跨页图形切换 **0.2.5**：补齐查库时的原生会话 Tcl 包装与预检，不删除或缓存借用会话。
@@ -28,7 +30,7 @@ OrCAD Capture 原理图快捷工具集。当前版本为 **v0.26.5（2026.12.14�
 | `Alt+F6` | 导出所选器件 PIN—网络表为 XLSX | 所选器件 |
 | `Alt+Shift+F6` | 导出全部器件 PIN—网络表为 XLSX | 当前 DSN 全部页 |
 | `Alt+F7` | 统一标题栏 Doc，Title 同步实际页名 | 当前设计全部页 |
-| `Alt+F8` | 按位置重排器件位号 | 当前页 |
+| `Alt+F8` | 按位置重排器件位号，跳过其他页已占用的位号 | 当前页 |
 | `Alt+F9` | 使用现有 Page Number 重排全部位号 | 当前设计全部页 |
 | `Alt+F10` | 重置 Page Number / Page Count，不改位号 | 当前设计全部页 |
 | `Alt+R` | 修正新增器件位号到当前页号段，其他器件不动 | 所选器件 |
@@ -72,6 +74,8 @@ OrCAD Capture 原理图快捷工具集。当前版本为 **v0.26.5（2026.12.14�
 
 - 新增器件修正：第 3 页已有 R301/R302，误编号 R3002 可用 Alt+R 续编到空号。
 - Alt+F8/F9 按从左到右、从上到下规划，每页、每种前缀独立编号：第 3 页 R301–R399，第 23 页 Q2301–Q2399；同页同前缀最多 99 个，多单元器件保持共用位号。
+- `Alt+F8` 会检查其他页的器件实例和层次实例位号。假如第 4 页占用 TP309，第 3 页排到 TP308 后会继续分配 TP310。跨页多单元器件按同一组处理，各单元仍同步更新。`Alt+F9` 允许重新分配参与全设计重排的位号。
+- 预览时，Command Window 和可用的 Session Log 会逐个列出实际跳过的位号、占用页码和页名。重排确认、完成和常见报错使用中文。取消或号段不足时不会写入任何位号。
 - 确认是单单元的未编号器件（如 `R?`）会参与编号。无法核验封装的未编号器件，以及带自定义字母后缀的单单元位号（如 `TP1A`），会保留并列出原因。发现重号或多单元归属冲突时，操作在写入前中止。
 - 同时重置页码与位号：**Alt+F10 → 检查页码 → Alt+F9 → 检查位号**。
 - 页名自然排序支持 P2 < P10、2 < 10，无数字按名称排序，不等于读取项目树任意手工排序。Title 不代替实际 Page Name，位号号段以 Page Number 为准。
@@ -118,7 +122,7 @@ puts $::QuickToolsHelp::ToolsVersion
 puts [info args ::OrCADQuickTools::PinNetXlsx::WriteWorkbook]
 ```
 
-本版应输出 `0.26.5` 和 `pOutputFile pRows pTitle`。如果命令不存在或版本不符，请检查当前 Capture 的自动加载目录，移出重复的旧版工具副本，完整更新后重启。仅删除第三个参数可能导致全设计表标题错误、同位号的不同单元被合并。
+本版应输出 `0.26.7` 和 `pOutputFile pRows pTitle`。如果命令不存在或版本不符，请检查当前 Capture 的自动加载目录，移出重复的旧版工具副本，完整更新后重启。仅删除第三个参数可能导致全设计表标题错误、同位号的不同单元被合并。
 
 | 问题 | 诊断位置 |
 | --- | --- |
@@ -127,7 +131,7 @@ puts [info args ::OrCADQuickTools::PinNetXlsx::WriteWorkbook]
 | 跨页图形替换 | `%TEMP%\OrCADOffPageToggle.log` |
 | 鼠标导航 | `%TEMP%\OrCADWheelZoom-<PID>.log` 和 `OrCADWheelZoom-<PID>-controller.log` |
 | 右键菜单 Signals | %TEMP%\OrCADSignalsNavigation.log 和 %TEMP%\OrCADSignalsNavigation-native.log |
-| 独立网络导航 | Capture 命令窗口的 `Net navigator` 提示，窗口关联日志 `%TEMP%\OrCADNetNavigator.log` |
+| 独立网络导航 | Capture 命令窗口的「网络导航」提示，窗口关联日志 `%TEMP%\OrCADNetNavigator.log` |
 
 反馈请提供软件版本、步骤、预期/实际结果及脱敏日志，不公开工程、BOM、截图或专用物料信息。
 

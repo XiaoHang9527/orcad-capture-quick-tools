@@ -53,12 +53,12 @@ proc ::QuickToolsDbo::SchematicMode {} {
     if {![info exists ::IterDefs_SCHEMATICS]} {
         set detail ""
         if {$::QuickToolsDboLoadFailed} {set detail "\nDboTclWriteBasic: $::QuickToolsDboLoadResult"}
-        error "Capture's schematic database iterator is unavailable. Run this command in OrCAD Capture with a design open.$detail"
+        error "\u65E0\u6CD5\u8BBF\u95EE\u539F\u7406\u56FE\u6570\u636E\u5E93\u3002\u8BF7\u5728 Capture \u4E2D\u6253\u5F00\u8BBE\u8BA1\u540E\u91CD\u8BD5\u3002$detail"
     }
     return $::IterDefs_SCHEMATICS
 }
 proc ::QuickToolsDbo::Check {state stage} {
-    if {![$state Succeeded]} {error "$stage failed (Capture status [$state Code])."}
+    if {![$state Succeeded]} {error "$stage \u5931\u8D25\uFF08Capture \u72B6\u6001\u7801 [$state Code]\uFF09\u3002"}
 }
 proc ::QuickToolsDbo::Next {iterator method} {
     set state [DboState]
@@ -80,11 +80,11 @@ proc ::QuickToolsDbo::Objects {owner create next destroy args} {
     set code [catch {
         set iterator [eval [linsert $args 0 $owner $create $state]]
         Check $state $create
-        if {[Null $iterator]} {error "$create returned no iterator."}
+        if {[Null $iterator]} {error "$create \u672A\u8FD4\u56DE\u53EF\u7528\u7684\u8FED\u4EE3\u5668\u3002"}
         set objects {}
         array set seen {}
         for {set object [Next $iterator $next]} {![Null $object]} {set object [Next $iterator $next]} {
-            if {[info exists seen($object)]} {error "$next repeated an object."}
+            if {[info exists seen($object)]} {error "$next \u91CD\u590D\u8FD4\u56DE\u4E86\u540C\u4E00\u5BF9\u8C61\u3002"}
             set seen($object) 1
             lappend objects $object
         }
@@ -109,6 +109,20 @@ proc ::QuickToolsDbo::FreeStrings {pointers} {
         if {![Null $pointer]} {catch {DboTclHelper_sDeleteCString $pointer}}
     }
 }
+
+# Write to the Command Window and, when available, the Capture Session Log.
+proc ::OrCADQuickTools::Log {message} {
+    puts $message
+    if {[llength [info commands DboState_WriteToSessionLog]]} {
+        set text ""
+        catch {
+            set text [DboTclHelper_sMakeCString $message]
+            DboState_WriteToSessionLog $text
+        }
+        ::QuickToolsDbo::FreeStrings [list $text]
+    }
+}
+
 proc ::QuickToolsDbo::String {object method args} {
     set pointers {}
     set status ""
@@ -132,7 +146,7 @@ proc ::QuickToolsDbo::WriteStrings {object method requiredStatus args} {
         foreach arg $args {lappend pointers [DboTclHelper_sMakeCString $arg]}
         set status [eval [linsert $pointers 0 $object $method]]
         if {$requiredStatus || (![Null $status] && [namespace which -command $status] ne "")} {
-            if {[Null $status] || ![$status OK]} {error "$method failed."}
+            if {[Null $status] || ![$status OK]} {error "$method \u5199\u5165\u5931\u8D25\u3002"}
         }
     } message]
     FreeStrings $pointers
@@ -143,7 +157,7 @@ proc ::QuickToolsDbo::SchematicPages {design} {
     set pages {}
     foreach view [Objects $design NewViewsIter NextView delete_DboLibViewsIter [SchematicMode]] {
         set schematic [DboViewToDboSchematic $view]
-        if {[Null $schematic]} {error "Cannot read a schematic view."}
+        if {[Null $schematic]} {error "\u65E0\u6CD5\u8BFB\u53D6\u539F\u7406\u56FE\u89C6\u56FE\u3002"}
         foreach page [Objects $schematic NewPagesIter NextPage delete_DboSchematicPagesIter] {
             lappend pages [list $schematic $page]
         }
@@ -182,13 +196,13 @@ proc ::OrCADQuickTools::ActionDefinitions {} {
             "\u540C\u6B65\u6240\u6709\u9875\u9762\u6807\u9898\u680F" \
             "::TitleBlockSync::Enabler" "::TitleBlockSync::Run" "Schematic"] \
         [list "Reannotate Current Page By Position" "Alt+F8" \
-            "\u91CD\u6392\u5F53\u524D\u9875\u5668\u4EF6\u4F4D\u53F7" \
+            "\u91CD\u6392\u5F53\u524D\u9875\u4F4D\u53F7\uFF08\u8DF3\u8FC7\u5176\u4ED6\u9875\u5DF2\u7528\u4F4D\u53F7\uFF09" \
             "::PageAutoAnnotate::Enabler" "::PageAutoAnnotate::RunCurrent" "Schematic"] \
         [list "Reannotate All Pages By Position" "Alt+F9" \
-            "\u6839\u636E\u73B0\u6709 Page Number \u91CD\u6392\u6240\u6709\u9875\u4F4D\u53F7" \
+            "\u6309\u73B0\u6709\u9875\u7801\u91CD\u6392\u6240\u6709\u9875\u4F4D\u53F7" \
             "::PageAutoAnnotate::Enabler" "::PageAutoAnnotate::RunAll" "Schematic"] \
         [list "Reset All Page Numbers" "Alt+F10" \
-            "\u53EA\u91CD\u7F6E Page Number \u548C Page Count" \
+            "\u4EC5\u91CD\u7F6E\u9875\u7801\u548C\u603B\u9875\u6570" \
             "::PageAutoAnnotate::Enabler" "::PageAutoAnnotate::RunPageNumbers" "Schematic"] \
         [list "Fix Selected Part References To Current Page" "Alt+R" \
             "\u4FEE\u6B63\u6240\u9009\u65B0\u589E\u5668\u4EF6\u4F4D\u53F7\u5230\u5F53\u524D\u9875\u53F7\u6BB5" \
@@ -229,7 +243,7 @@ proc ::SignalsNavigation::Log {message} {
         close $f; set f ""
     }
     if {$f ne ""} {catch {close $f}}
-    puts "Signals navigation: $message"
+    puts "\u539F\u751F Signals \u5BFC\u822A\uFF1A$message"
 }
 
 proc ::SignalsNavigation::Shortcut {} {
@@ -240,18 +254,18 @@ proc ::SignalsNavigation::Shortcut {} {
 }
 
 proc ::SignalsNavigation::Notice {message} {
-    catch {tk_messageBox -type ok -icon warning -title "Signals - [Shortcut]" -message $message}
+    catch {tk_messageBox -type ok -icon warning -title "\u539F\u751F\u7F51\u7EDC\u5BFC\u822A Signals - [Shortcut]" -message $message}
 }
 
 proc ::SignalsNavigation::SelectedWire {} {
-    if {[IsSchematicViewActive] != 1} {error "No active schematic view"}
+    if {[IsSchematicViewActive] != 1} {error "\u8BF7\u5148\u6253\u5F00\u539F\u7406\u56FE\u7ED8\u56FE\u533A\u3002"}
     set objects [GetSelectedObjects]
-    if {[llength $objects] != 1} {error "Select exactly one network wire"}
+    if {[llength $objects] != 1} {error "\u8BF7\u53EA\u9009\u4E2D\u4E00\u6839\u5BFC\u7EBF\u3002"}
     set object [lindex $objects 0]
     # WIRE_SCALAR=20 is verified for Capture 16.6. Prefer its native enum.
     set scalar 20
     if {[info exists ::DboBaseObject_WIRE_SCALAR]} {set scalar $::DboBaseObject_WIRE_SCALAR}
-    if {[DboBaseObject_GetObjectType $object] != $scalar} {error "Selected object is not a scalar network wire"}
+    if {[DboBaseObject_GetObjectType $object] != $scalar} {error "\u8BF7\u9009\u4E2D\u5355\u6839\u5BFC\u7EBF\uFF0C\u907F\u5F00\u603B\u7EBF\u548C\u7F51\u7EDC\u540D\u79F0\u6587\u5B57\u3002"}
     return $object
 }
 
@@ -262,12 +276,12 @@ proc ::SignalsNavigation::Enabler {args} {
 proc ::SignalsNavigation::Snapshot {} {
     set object [SelectedWire]
     set page [GetActivePage]
-    if {$page eq "" || $page eq "NULL"} {error "No active schematic page"}
+    if {$page eq "" || $page eq "NULL"} {error "\u8BF7\u5148\u6253\u5F00\u539F\u7406\u56FE\u9875\u3002"}
     set status [DboState]
     set code [catch {
         set id [$object GetId $status]
-        if {![$status OK]} {error "Cannot read selected wire identity"}
-        if {![string is integer -strict $id] || $id < 0} {error "Cannot identify selected wire"}
+        if {![$status OK]} {error "\u65E0\u6CD5\u8BFB\u53D6\u6240\u9009\u5BFC\u7EBF\u7684 ID\u3002"}
+        if {![string is integer -strict $id] || $id < 0} {error "\u65E0\u6CD5\u8BC6\u522B\u6240\u9009\u5BFC\u7EBF\u3002"}
         set netName ""
         catch {set netName [::QuickToolsDbo::String $object GetNetName]}
         # Only identities/strings cross an idle callback, not a wire pointer.
@@ -286,20 +300,20 @@ proc ::SignalsNavigation::StillSelected {snapshot} {
 proc ::SignalsNavigation::Run {args} {
     variable Pending
     variable Busy
-    if {$Busy} {Log "Ignored duplicate request while native context is pending"; return}
+    if {$Busy} {Log "\u6B63\u5728\u5904\u7406\u4E0A\u4E00\u6B21\u8BF7\u6C42\uFF0C\u672C\u6B21\u91CD\u590D\u64CD\u4F5C\u5DF2\u5FFD\u7565\u3002"; return}
     if {$Pending ne ""} {after cancel $Pending; set Pending ""}
     if {[catch {SelectedWire} message]} {
-        Log "Rejected: $message"
+        Log "\u672A\u6267\u884C\u5BFC\u822A\u3002$message"
         # Usage belongs in Alt+F1, not in a modal dialog on first use.
-        Log "Usage: select one scalar wire, keep the pointer on it, then press [Shortcut]; see Alt+F1"
+        Log "\u8BF7\u5355\u51FB\u9009\u4E2D\u4E00\u6839\u5BFC\u7EBF\uFF0C\u5C06\u9F20\u6807\u505C\u5728\u5BFC\u7EBF\u4E0A\uFF0C\u518D\u6309 [Shortcut]\u3002\u5FEB\u6377\u952E\u8BF4\u660E\u89C1 Alt+F1\u3002"
         return
     }
     if {[catch {set snapshot [Snapshot]} message]} {
-        Log "Cannot read selected network: $message"
+        Log "\u65E0\u6CD5\u8BFB\u53D6\u6240\u9009\u7F51\u7EDC\u3002$message"
         Notice "\u8BFB\u53D6\u6240\u9009\u7F51\u7EDC\u5931\u8D25\uFF1A\n$message"
         return
     }
-    Log "Requested page=[lindex $snapshot 0] wireId=[lindex $snapshot 1] net=[lindex $snapshot 2]"
+    Log "\u8BF7\u6C42\u5BFC\u822A\uFF0C\u9875\u9762=[lindex $snapshot 0]\uFF0C\u5BFC\u7EBF ID=[lindex $snapshot 1]\uFF0C\u7F51\u7EDC=[lindex $snapshot 2]\u3002"
     set Pending [after idle [list ::SignalsNavigation::Refresh $snapshot]]
 }
 
@@ -309,12 +323,12 @@ proc ::SignalsNavigation::Refresh {snapshot} {
     variable ServerDirectory
     variable RequestStarted
     set Pending ""
-    if {![StillSelected $snapshot]} {Log "Cancelled: selection/page changed before refresh"; return}
+    if {![StillSelected $snapshot]} {Log "\u9875\u9762\u6216\u6240\u9009\u5BFC\u7EBF\u5DF2\u6539\u53D8\uFF0C\u672C\u6B21\u5BFC\u822A\u5DF2\u53D6\u6D88\u3002"; return}
     set resultFile [file join $ServerDirectory request-[clock clicks].result]
     set RequestStarted [clock clicks -milliseconds]
     if {[catch {StartContext $resultFile} message]} {
-        Log "Context helper failed: $message"
-        Notice "\u65E0\u6CD5\u5237\u65B0 Signals \u4E0A\u4E0B\u6587\uFF1A\n$message"
+        Log "\u65E0\u6CD5\u542F\u52A8 Signals \u83DC\u5355\u64CD\u4F5C\u3002$message"
+        Notice "\u65E0\u6CD5\u8C03\u7528 Signals \u53F3\u952E\u83DC\u5355\u3002\n$message"
         return
     }
     set Busy 1
@@ -325,16 +339,16 @@ proc ::SignalsNavigation::StartContext {resultFile} {
     variable ServerDirectory
     variable ServerStarted
     set helper [file join $::OrCADQuickTools::ScriptDirectory OrCADWheelZoom.exe]
-    if {![file exists $helper]} {error "Missing OrCADWheelZoom.exe"}
-    if {$ServerDirectory eq ""} {error "No writable temporary directory for Signals."}
+    if {![file exists $helper]} {error "\u627E\u4E0D\u5230 OrCADWheelZoom.exe\uFF0C\u8BF7\u5C06\u5B83\u4E0E OrCADQuickTools.tcl \u653E\u5728\u540C\u4E00\u76EE\u5F55\u4E0B\u3002"}
+    if {$ServerDirectory eq ""} {error "\u6CA1\u6709\u53EF\u5199\u7684\u4E34\u65F6\u76EE\u5F55\uFF0C\u8BF7\u68C0\u67E5\u4E34\u65F6\u76EE\u5F55\u6743\u9650\u3002"}
     file mkdir $ServerDirectory
     if {!$ServerStarted} {
         set started [clock clicks -milliseconds]
         exec $helper --signals-server [pid] $ServerDirectory < NUL >& NUL &
         set ServerStarted 1
-        Log "Reusable Signals helper launch returned after [expr {[clock clicks -milliseconds]-$started}] ms"
+        Log "\u5DF2\u8BF7\u6C42\u542F\u52A8 Signals \u8F85\u52A9\u7A0B\u5E8F\uFF0C\u8017\u65F6 [expr {[clock clicks -milliseconds]-$started}] \u6BEB\u79D2\u3002"
     } else {
-        Log "Reusing Signals helper; no process launch"
+        Log "\u6B63\u5728\u4F7F\u7528\u5DF2\u542F\u52A8\u7684 Signals \u8F85\u52A9\u7A0B\u5E8F\u3002"
     }
     # Publish atomically AFTER the launcher returns. The server never acts on
     # staging files, and cannot replay this request after it has been claimed.
@@ -346,7 +360,51 @@ proc ::SignalsNavigation::StartContext {resultFile} {
         file rename "$resultFile.request-writing" "$resultFile.request"
     } message]} {
         if {$f ne ""} {catch {close $f}}
-        error "Signals launch handshake failed: $message"
+        error "\u65E0\u6CD5\u5411 Signals \u8F85\u52A9\u7A0B\u5E8F\u53D1\u9001\u8BF7\u6C42\u3002$message"
+    }
+}
+
+# Translate only the UI. Keep the native result verbatim in the diagnostic
+# log and leave success tokens and the no-retry rule unchanged.
+proc ::SignalsNavigation::ResultHint {result} {
+    switch -glob -- $result {
+        "error: Keep pointer over the selected network wire*" {
+            return "\u8BF7\u5355\u51FB\u9009\u4E2D\u4E00\u6839\u5BFC\u7EBF\uFF0C\u9F20\u6807\u505C\u5728\u8BE5\u5BFC\u7EBF\u4E0A\uFF0C\u518D\u6309 [Shortcut]\u3002"
+        }
+        "error: Capture lost foreground" -
+        "error: Target is not Capture" {
+            return "\u8BF7\u5207\u56DE Capture\uFF0C\u5E76\u5728\u539F\u7406\u56FE\u7ED8\u56FE\u533A\u4F7F\u7528 [Shortcut]\u3002"
+        }
+        "error: Release mouse buttons*" {
+            return "\u8BF7\u5148\u677E\u5F00\u9F20\u6807\u6309\u952E\uFF0C\u518D\u6309 [Shortcut]\u3002"
+        }
+        "error: Pointer or input changed*" -
+        "error: Pointer or active window changed*" -
+        "error: New mouse/key gesture*" {
+            return "\u68C0\u6D4B\u5230\u9F20\u6807\u3001\u6309\u952E\u6216\u6D3B\u52A8\u7A97\u53E3\u53D1\u751F\u53D8\u5316\u3002\u8BF7\u4FDD\u6301\u9F20\u6807\u505C\u5728\u5BFC\u7EBF\u4E0A\uFF0C\u7B49\u5F85\u83DC\u5355\u64CD\u4F5C\u5B8C\u6210\u3002"
+        }
+        "error: Signals request cancelled by Escape" {
+            return "\u5DF2\u6309 Esc \u53D6\u6D88\u5BFC\u822A\u3002"
+        }
+        "error: Signals request expired*" -
+        "error: Signals request cancelled*" -
+        "error: Signals menu changed*" {
+            return "\u8BF7\u6C42\u5DF2\u8D85\u65F6\u6216\u53D6\u6D88\u3002\u8BF7\u786E\u8BA4\u5F53\u524D\u9875\u548C\u6240\u9009\u5BFC\u7EBF\u3002"
+        }
+        "error: No accessible enabled Signals*" -
+        "error: Ambiguous Signals items*" -
+        "error: Signals item became unavailable" {
+            return "\u65E0\u6CD5\u786E\u5B9A\u53EF\u7528\u7684 Signals \u83DC\u5355\u9879\u3002\u8BF7\u68C0\u67E5\u6240\u9009\u5BFC\u7EBF\u7684\u53F3\u952E\u83DC\u5355\u4E2D\u80FD\u5426\u4F7F\u7528 Signals\u3002"
+        }
+        "error: Native right click failed:*" {
+            return "\u65E0\u6CD5\u6253\u5F00\u53F3\u952E\u83DC\u5355\uFF0C\u8BF7\u786E\u8BA4 Capture \u7A97\u53E3\u5904\u4E8E\u524D\u53F0\u3002"
+        }
+        "context-ready" -
+        "error: Invalid Signals request protocol" -
+        "error: Capture launch handshake timed out*" {
+            return "\u8BF7\u540C\u65F6\u66F4\u65B0 OrCADQuickTools.tcl \u548C OrCADWheelZoom.exe\uFF0C\u7136\u540E\u91CD\u542F Capture\u3002"
+        }
+        default {return $result}
     }
 }
 
@@ -378,19 +436,19 @@ proc ::SignalsNavigation::PollContext {snapshot resultFile attempt} {
     catch {file delete $resultFile}
     catch {file delete "$resultFile.ready"}
     if {$result ne "signals-invoked" && $result ne "signals-invoked-menu-open"} {
-        if {$result eq ""} {set result "Context helper timed out; update BOTH runtime files"}
-        Log "Native Signals action not confirmed: $result"
-        Notice "Signals \u83DC\u5355\u64CD\u4F5C\u672A\u786E\u8BA4\u5B8C\u6210\u3002\n\u8BF7\u5355\u51FB\u9009\u4E2D\u5BFC\u7EBF\uFF0C\u9F20\u6807\u505C\u7559\u5728\u8BE5\u5BFC\u7EBF\u4E0A\uFF0C\u518D\u6309 [Shortcut]\u3002\n\u66F4\u65B0\u65F6\u8BF7\u540C\u65F6\u66FF\u6362 TCL \u548C EXE\uFF0C\u7136\u540E\u91CD\u542F Capture\u3002\n$result"
+        if {$result eq ""} {set result "\u7B49\u5F85 Signals \u8F85\u52A9\u7A0B\u5E8F\u54CD\u5E94\u8D85\u65F6\uFF0C\u8BF7\u786E\u8BA4 TCL \u548C EXE \u5DF2\u914D\u5957\u66F4\u65B0\u3002"}
+        Log "\u672A\u80FD\u786E\u8BA4 Signals \u83DC\u5355\u64CD\u4F5C\u662F\u5426\u5B8C\u6210\u3002$result"
+        Notice "\u672A\u80FD\u786E\u8BA4 Signals \u662F\u5426\u5DF2\u6267\u884C\u3002\n[ResultHint $result]"
         return
     }
     if {![StillSelected $snapshot]} {
-        Log "Signals menu action returned, but selection/page/net changed; pane result not verified"
+        Log "Signals \u83DC\u5355\u5DF2\u8FD4\u56DE\uFF0C\u4F46\u9875\u9762\u3001\u5BFC\u7EBF\u6216\u7F51\u7EDC\u5DF2\u6539\u53D8\uFF0C\u672A\u6838\u5B9E\u9762\u677F\u663E\u793A\u7ED3\u679C\u3002"
     } else {
-        Log "Native Signals menu action returned; requested net=[lindex $snapshot 2] wireId=[lindex $snapshot 1]; pane result not verified"
+        Log "Signals \u83DC\u5355\u5DF2\u8FD4\u56DE\uFF0C\u76EE\u6807\u7F51\u7EDC=[lindex $snapshot 2]\uFF0C\u5BFC\u7EBF ID=[lindex $snapshot 1]\u3002\u672A\u6838\u5B9E\u9762\u677F\u663E\u793A\u7ED3\u679C\u3002"
     }
-    Log "Request acknowledgement after [expr {[clock clicks -milliseconds]-$RequestStarted}] ms"
+    Log "\u6536\u5230\u54CD\u5E94\uFF0C\u8017\u65F6 [expr {[clock clicks -milliseconds]-$RequestStarted}] \u6BEB\u79D2\u3002"
     if {$result eq "signals-invoked-menu-open"} {
-        Log "Signals invoked once, but its popup is still visible; no action retry"
+        Log "\u5DF2\u8C03\u7528\u4E00\u6B21 Signals\uFF0C\u53F3\u952E\u83DC\u5355\u4ECD\u7136\u53EF\u89C1\uFF0C\u672A\u91CD\u590D\u6267\u884C\u3002"
         Notice "Signals \u5DF2\u8C03\u7528\uFF0C\u4F46\u53F3\u952E\u83DC\u5355\u672A\u81EA\u52A8\u6536\u8D77\u3002\n\u8BF7\u6309 Esc \u5173\u95ED\u83DC\u5355\uFF0C\u65E0\u9700\u91CD\u590D\u6267\u884C [Shortcut]\u3002\n\u8BF7\u63D0\u4F9B OrCADSignalsNavigation-native.log \u4EE5\u4FBF\u5206\u6790\u3002"
     }
 }
@@ -399,7 +457,7 @@ proc ::OrCADQuickTools::ToggleOffPage {} {
     if {[catch {
         ::OffPageDirection::Run
     } message]} {
-        tk_messageBox -type ok -icon error -title "Off-page Toggle - Alt+F5" -message $message
+        tk_messageBox -type ok -icon error -title "\u5207\u6362\u8DE8\u9875\u7B26\u53F7\u65B9\u5411 - Alt+F5" -message "\u5207\u6362\u8DE8\u9875\u7B26\u53F7\u65B9\u5411\u5931\u8D25\u3002\n$message"
     }
 }
 
@@ -407,7 +465,7 @@ proc ::OrCADQuickTools::ToggleWheelZoom {} {
     if {[catch {
         ::OrCADWheel::Toggle
     } message]} {
-        tk_messageBox -type ok -icon error -title "Wheel Zoom" -message $message
+        tk_messageBox -type ok -icon error -title "\u9F20\u6807\u5BFC\u822A" -message "\u65E0\u6CD5\u5207\u6362\u9F20\u6807\u5BFC\u822A\u3002\n$message"
     }
 }
 
@@ -450,7 +508,7 @@ proc ::NCValuePrefix::Remove {} {::NCValuePrefix::Update 0}
 proc ::NCValuePrefix::Update {pAdd} {
     variable Prefix
     if {[catch {GetSelectedObjects} lSelectedObjects]} {
-        puts "NC prefix: cannot read the current selection: $lSelectedObjects"
+        puts "\u4FEE\u6539 NC \u524D\u7F00\u65F6\u65E0\u6CD5\u8BFB\u53D6\u6240\u9009\u5BF9\u8C61\u3002$lSelectedObjects"
         return
     }
 
@@ -480,20 +538,20 @@ proc ::NCValuePrefix::Update {pAdd} {
         }
         if {[catch {
             ::QuickToolsDbo::WriteStrings $lObject SetPartValue 0 $lNewValue
-            if {[::QuickToolsDbo::String $lObject GetPartValue] ne $lNewValue} {error "Value read-back differs."}
+            if {[::QuickToolsDbo::String $lObject GetPartValue] ne $lNewValue} {error "\u5668\u4EF6\u503C\uFF08Value\uFF09\u7684\u56DE\u8BFB\u7ED3\u679C\u4E0E\u5199\u5165\u503C\u4E0D\u4E00\u81F4\u3002"}
         } lError]} {
             incr lFailed
-            puts "NC prefix: $lError"
+            puts "\u4FEE\u6539 NC \u524D\u7F00\u5931\u8D25\u3002$lError"
         } else {
             incr lUpdated
         }
     }
 
     catch {Menu "View::Zoom::Redraw"}
-    puts "NC prefix: updated=$lUpdated, already-correct=$lUnchanged, non-parts-skipped=$lSkipped, failed=$lFailed"
+    puts "NC \u524D\u7F00\uFF1A\u5DF2\u66F4\u65B0 $lUpdated \u4E2A\uFF0C\u539F\u503C\u7B26\u5408\u8981\u6C42 $lUnchanged \u4E2A\uFF0C\u8DF3\u8FC7\u975E\u5668\u4EF6\u5BF9\u8C61 $lSkipped \u4E2A\uFF0C\u5931\u8D25 $lFailed \u4E2A\u3002"
     if {$lFailed > 0} {
-        catch {tk_messageBox -type ok -icon warning -title "NC Prefix" \
-            -message "Updated: $lUpdated\nAlready correct: $lUnchanged\nSkipped: $lSkipped\nCould not update or verify: $lFailed"}
+        catch {tk_messageBox -type ok -icon warning -title "\u4FEE\u6539\u5668\u4EF6\u503C\u7684 NC \u524D\u7F00" \
+            -message "\u90E8\u5206\u5668\u4EF6\u672A\u80FD\u66F4\u65B0\u6216\u901A\u8FC7\u6821\u9A8C\u3002\n\n\u5DF2\u66F4\u65B0\uFF1A$lUpdated\n\u539F\u503C\u7B26\u5408\u8981\u6C42\uFF1A$lUnchanged\n\u8DF3\u8FC7\u7684\u975E\u5668\u4EF6\u5BF9\u8C61\uFF1A$lSkipped\n\u66F4\u65B0\u6216\u6821\u9A8C\u5931\u8D25\uFF1A$lFailed"}
     }
 }
 
@@ -568,7 +626,7 @@ proc ::PageReferenceFix::CollectPageReferences {pPage pUsedName pMaxName} {
     foreach lPart [::QuickToolsDbo::Objects $pPage NewPartInstsIter NextPartInst delete_DboPagePartInstsIter] {
         if {[::OrCADQuickTools::IsPlacedPart $lPart]} {
             set lReference [::PageReferenceFix::GetReference $lPart]
-            if {$lReference eq ""} {error "A component on the current page has no readable reference."}
+            if {$lReference eq ""} {error "\u5F53\u524D\u9875\u6709\u5668\u4EF6\u7684\u4F4D\u53F7\u65E0\u6CD5\u8BFB\u53D6\u3002"}
             if {[::PageReferenceFix::SplitReference $lReference lPrefix lNumber]} {
                 set lPrefixKey [string toupper $lPrefix]
                 set lUsed($lPrefixKey,$lNumber) 1
@@ -605,11 +663,11 @@ proc ::PageReferenceFix::Run {} {
     variable NumbersPerPage
 
     if {[catch {set lPage [GetActivePage]} lPageError] || $lPage == "NULL" || $lPage == ""} {
-        puts "Page reference fix: no active schematic page."
+        puts "\u4FEE\u6B63\u4F4D\u53F7\u524D\u8BF7\u5148\u6253\u5F00\u539F\u7406\u56FE\u9875\u3002"
         return
     }
     if {[catch {set lSelectedObjects [GetSelectedObjects]} lSelectionError]} {
-        puts "Page reference fix: cannot read the current selection: $lSelectionError"
+        puts "\u4FEE\u6B63\u4F4D\u53F7\u65F6\u65E0\u6CD5\u8BFB\u53D6\u6240\u9009\u5BF9\u8C61\u3002$lSelectionError"
         return
     }
 
@@ -617,7 +675,7 @@ proc ::PageReferenceFix::Run {} {
     set lReadFailed [catch {::PageReferenceFix::GetCurrentPageNumber $lPage $lStatus} lPageNumber]
     catch {$lStatus -delete}
     if {$lReadFailed || $lPageNumber <= 0} {
-        puts "Page reference fix: cannot determine the current page number; no references were changed."
+        puts "\u65E0\u6CD5\u786E\u5B9A\u5F53\u524D\u9875\u7801\uFF0C\u672A\u4FEE\u6539\u4EFB\u4F55\u4F4D\u53F7\u3002\u8BF7\u68C0\u67E5\u6807\u9898\u680F\u4E2D\u7684 Page Number\u3002"
         return
     }
 
@@ -626,7 +684,7 @@ proc ::PageReferenceFix::Run {} {
     array set lUsed {}
     array set lMax {}
     if {[catch {::PageReferenceFix::CollectPageReferences $lPage lUsed lMax} lError]} {
-        catch {tk_messageBox -type ok -icon error -title "Page Reference Fix" -message "$lError\nNo references were changed."}
+        catch {tk_messageBox -type ok -icon error -title "\u4FEE\u6B63\u6240\u9009\u5668\u4EF6\u4F4D\u53F7" -message "\u65E0\u6CD5\u8BFB\u53D6\u5F53\u524D\u9875\u7684\u5668\u4EF6\u4F4D\u53F7\uFF0C\u672A\u4FEE\u6539\u4EFB\u4F55\u4F4D\u53F7\u3002\n\n$lError"}
         return
     }
 
@@ -668,14 +726,14 @@ proc ::PageReferenceFix::Run {} {
 
         set lMax($lPrefixKey) $lNewNumber
         incr lUpdated
-        puts "Page reference fix: $lOldReference -> $lNewReference"
+        puts "\u4FEE\u6B63\u4F4D\u53F7\uFF1A$lOldReference \u2192 $lNewReference"
     }
 
     catch {Menu "View::Zoom::Redraw"}
-    puts "Page reference fix: page=$lPageNumber, range=$lRangeStart-$lRangeEnd, updated=$lUpdated, already-correct=$lAlreadyCorrect, skipped=$lSkipped, failed=$lFailed"
+    puts "\u4FEE\u6B63\u4F4D\u53F7\uFF1A\u7B2C $lPageNumber \u9875\uFF0C\u7F16\u53F7\u8303\u56F4 $lRangeStart\u2013$lRangeEnd\uFF0C\u5DF2\u66F4\u65B0 $lUpdated \u4E2A\uFF0C\u539F\u4F4D\u53F7\u5728\u8303\u56F4\u5185 $lAlreadyCorrect \u4E2A\uFF0C\u8DF3\u8FC7 $lSkipped \u4E2A\uFF0C\u5931\u8D25 $lFailed \u4E2A\u3002"
     if {$lFailed > 0} {
-        catch {tk_messageBox -type ok -icon warning -title "Page Reference Fix" \
-            -message "Updated: $lUpdated\nAlready correct: $lAlreadyCorrect\nSkipped: $lSkipped\nCould not update or verify: $lFailed"}
+        catch {tk_messageBox -type ok -icon warning -title "\u4FEE\u6B63\u6240\u9009\u5668\u4EF6\u4F4D\u53F7" \
+            -message "\u90E8\u5206\u4F4D\u53F7\u672A\u80FD\u4FEE\u6B63\u3002\u8BF7\u68C0\u67E5\u4F4D\u53F7\u683C\u5F0F\u53CA\u672C\u9875\u5269\u4F59\u53EF\u7528\u7F16\u53F7\u3002\n\n\u5DF2\u66F4\u65B0\uFF1A$lUpdated\n\u539F\u4F4D\u53F7\u5728\u8303\u56F4\u5185\uFF1A$lAlreadyCorrect\n\u8DF3\u8FC7\uFF1A$lSkipped\n\u66F4\u65B0\u6216\u6821\u9A8C\u5931\u8D25\uFF1A$lFailed"}
     }
 }
 
@@ -741,7 +799,7 @@ proc ::TitleBlockSync::PromptDialog {} {
     variable DialogResult
 
     if {[catch {package require Tk} lTkError]} {
-        puts "Title block sync: Tk is unavailable: $lTkError"
+        puts "\u65E0\u6CD5\u6253\u5F00\u6807\u9898\u680F\u8BBE\u7F6E\u7A97\u53E3\uFF0CTk \u4E0D\u53EF\u7528\u3002$lTkError"
         return ""
     }
 
@@ -750,20 +808,20 @@ proc ::TitleBlockSync::PromptDialog {} {
     set lWindow .orcadTitleBlockSync
     catch {destroy $lWindow}
     toplevel $lWindow
-    wm title $lWindow "Synchronize Title Blocks"
+    wm title $lWindow "\u540C\u6B65\u6240\u6709\u9875\u9762\u6807\u9898\u680F"
     wm resizable $lWindow 0 0
     wm protocol $lWindow WM_DELETE_WINDOW {
         set ::TitleBlockSync::DialogResult cancel
     }
 
-    label $lWindow.message -text "Project name (writes to Doc on every page):" -anchor w
+    label $lWindow.message -text "\u9879\u76EE\u540D\u79F0\uFF08\u5199\u5165\u6BCF\u9875\u6807\u9898\u680F\u7684 Doc \u5B57\u6BB5\uFF09" -anchor w
     entry $lWindow.project -width 48 -textvariable ::TitleBlockSync::ProjectName
-    label $lWindow.note -text "Title will be synchronized to each page's Page Name." -anchor w
+    label $lWindow.note -text "\u6BCF\u9875\u7684\u6807\u9898\uFF08Title\uFF09\u5C06\u4E0E\u5BF9\u5E94\u7684\u9875\u540D\uFF08Page Name\uFF09\u540C\u6B65\u3002" -anchor w
     frame $lWindow.buttons
-    button $lWindow.buttons.ok -text "OK" -width 10 -default active -command {
+    button $lWindow.buttons.ok -text "\u786E\u5B9A" -width 10 -default active -command {
         set ::TitleBlockSync::DialogResult ok
     }
-    button $lWindow.buttons.cancel -text "Cancel" -width 10 -command {
+    button $lWindow.buttons.cancel -text "\u53D6\u6D88" -width 10 -command {
         set ::TitleBlockSync::DialogResult cancel
     }
 
@@ -809,30 +867,30 @@ proc ::TitleBlockSync::Run {} {
     set Busy 0
     if {$lCode} {
         catch {destroy .orcadTitleBlockSync}
-        catch {tk_messageBox -type ok -icon error -title "Title Block Sync" -message $lMessage}
+        catch {tk_messageBox -type ok -icon error -title "\u540C\u6B65\u6807\u9898\u680F" -message "\u540C\u6B65\u6807\u9898\u680F\u5931\u8D25\u3002\n$lMessage"}
     }
 }
 
 proc ::TitleBlockSync::Execute {} {
     set lDesign [::TitleBlockSync::GetActiveDesign]
     if {$lDesign == "NULL" || $lDesign == ""} {
-        catch {tk_messageBox -type ok -icon warning -title "Title Block Sync" \
-            -message "No active design was found."}
-        puts "Title block sync: no active design."
+        catch {tk_messageBox -type ok -icon warning -title "\u540C\u6B65\u6807\u9898\u680F" \
+            -message "\u8BF7\u5148\u6253\u5F00\u9700\u8981\u540C\u6B65\u6807\u9898\u680F\u7684\u8BBE\u8BA1\u3002"}
+        puts "\u540C\u6B65\u6807\u9898\u680F\uFF1A\u672A\u627E\u5230\u6D3B\u52A8\u8BBE\u8BA1\u3002"
         return
     }
 
     set lProjectName [::TitleBlockSync::PromptProjectName]
     if {$lProjectName == ""} {
-        puts "Title block sync: cancelled or empty project name."
+        puts "\u540C\u6B65\u6807\u9898\u680F\uFF1A\u5DF2\u53D6\u6D88\u6216\u672A\u586B\u5199\u9879\u76EE\u540D\u79F0\u3002"
         return
     }
 
     set lConfirmation [tk_messageBox -type okcancel -default cancel -icon question \
-        -title "Title Block Sync" \
-        -message "Update every title block in the active design?\n\nDoc = $lProjectName\nTitle = each page's Page Name"]
+        -title "\u540C\u6B65\u6807\u9898\u680F" \
+        -message "\u662F\u5426\u66F4\u65B0\u5F53\u524D\u8BBE\u8BA1\u7684\u6240\u6709\u6807\u9898\u680F\uFF1F\n\n\u9879\u76EE\u540D\u79F0\uFF08Doc\uFF09\uFF1A$lProjectName\n\u6807\u9898\uFF08Title\uFF09\uFF1A\u4F7F\u7528\u5404\u9875\u7684\u5B9E\u9645\u9875\u540D"]
     if {$lConfirmation != "ok"} {
-        puts "Title block sync: cancelled."
+        puts "\u5DF2\u53D6\u6D88\u540C\u6B65\u6807\u9898\u680F\u3002"
         return
     }
 
@@ -842,7 +900,7 @@ proc ::TitleBlockSync::Execute {} {
     foreach lPageRecord [::QuickToolsDbo::SchematicPages $lDesign] {
         set lPage [lindex $lPageRecord 1]
         set lPageName [::QuickToolsDbo::String $lPage GetName]
-        if {$lPageName eq ""} {error "A schematic page has no readable name."}
+        if {$lPageName eq ""} {error "\u65E0\u6CD5\u8BFB\u53D6\u539F\u7406\u56FE\u9875\u540D\u3002"}
         incr lPageCount
         set lBlocks [::QuickToolsDbo::Objects $lPage NewTitleBlocksIter NextTitleBlock delete_DboPageTitleBlocksIter]
         if {![llength $lBlocks]} {incr lPageWithoutTitleBlockCount}
@@ -862,16 +920,16 @@ proc ::TitleBlockSync::Execute {} {
 
     if {$lTitleBlockCount == 0} {
         set lIcon warning
-        set lMessage "No title blocks were found. No properties were changed."
+        set lMessage "\u672A\u627E\u5230\u6807\u9898\u680F\uFF0C\u672A\u4FEE\u6539\u4EFB\u4F55\u5C5E\u6027\u3002"
     } elseif {$lFailedPropertyCount > 0} {
         set lIcon warning
-        set lMessage "Synchronization finished with some failures.\n\nPages: $lPageCount\nTitle blocks updated: $lUpdatedCount / $lTitleBlockCount\nFailed property writes: $lFailedPropertyCount\nPages without a title block: $lPageWithoutTitleBlockCount\n\nPlease save the design after checking the result."
+        set lMessage "\u90E8\u5206\u6807\u9898\u680F\u672A\u80FD\u5B8C\u6210\u540C\u6B65\u3002\n\n\u603B\u9875\u6570\uFF1A$lPageCount\n\u5DF2\u66F4\u65B0\u6807\u9898\u680F\uFF1A$lUpdatedCount / $lTitleBlockCount\n\u5199\u5165\u5931\u8D25\u7684\u5C5E\u6027\uFF1A$lFailedPropertyCount\n\u6CA1\u6709\u6807\u9898\u680F\u7684\u9875\u9762\uFF1A$lPageWithoutTitleBlockCount\n\n\u8BF7\u6838\u5BF9\u7ED3\u679C\u540E\u518D\u4FDD\u5B58\u8BBE\u8BA1\u3002"
     } else {
         set lIcon info
-        set lMessage "Synchronization complete.\n\nPages: $lPageCount\nTitle blocks updated: $lUpdatedCount\nPages without a title block: $lPageWithoutTitleBlockCount\n\nPlease save the design after checking the result."
+        set lMessage "\u6807\u9898\u680F\u540C\u6B65\u5B8C\u6210\u3002\n\n\u603B\u9875\u6570\uFF1A$lPageCount\n\u5DF2\u66F4\u65B0\u6807\u9898\u680F\uFF1A$lUpdatedCount\n\u6CA1\u6709\u6807\u9898\u680F\u7684\u9875\u9762\uFF1A$lPageWithoutTitleBlockCount\n\n\u8BF7\u6838\u5BF9\u7ED3\u679C\u540E\u4FDD\u5B58\u8BBE\u8BA1\u3002"
     }
-    catch {tk_messageBox -type ok -icon $lIcon -title "Title Block Sync" -message $lMessage}
-    puts "Title block sync: pages=$lPageCount, title-blocks=$lTitleBlockCount, updated=$lUpdatedCount, pages-without-title-block=$lPageWithoutTitleBlockCount, failed-properties=$lFailedPropertyCount, Doc=$lProjectName"
+    catch {tk_messageBox -type ok -icon $lIcon -title "\u540C\u6B65\u6807\u9898\u680F" -message $lMessage}
+    puts "\u6807\u9898\u680F\u540C\u6B65\uFF1A\u5171 $lPageCount \u9875\uFF0C\u6807\u9898\u680F $lTitleBlockCount \u4E2A\uFF0C\u5DF2\u66F4\u65B0 $lUpdatedCount \u4E2A\uFF0C\u7F3A\u5C11\u6807\u9898\u680F $lPageWithoutTitleBlockCount \u9875\uFF0C\u5199\u5165\u5931\u8D25 $lFailedPropertyCount \u9879\uFF0C\u9879\u76EE\u540D\u79F0\uFF08Doc\uFF09\u4E3A $lProjectName\u3002"
 }
 
 # -----------------------------------------------------------------------------
@@ -900,31 +958,31 @@ proc ::PageAutoAnnotate::ReferenceForm {reference} {
         return [list $base $suffix 1]
     }
     if {[regexp {^[^0-9?]+\??$} $reference]} {return [list $reference "" 0]}
-    error "Unsupported reference format: $reference"
+    error "\u4E0D\u652F\u6301\u6B64\u4F4D\u53F7\u683C\u5F0F\uFF1A$reference"
 }
 
 # Capture's physical-view exporter uses the cached package size and section
 # designator. Cache/package identity alone cannot distinguish two copies.
 proc ::PageAutoAnnotate::PartPackage {part} {
     set placed [DboPartInstToDboPlacedInst $part]
-    if {[::QuickToolsDbo::Null $placed]} {error "Placed component is unavailable."}
+    if {[::QuickToolsDbo::Null $placed]} {error "\u65E0\u6CD5\u8BFB\u53D6\u5668\u4EF6\u5B9E\u4F8B\u3002"}
     set package [::QuickToolsDbo::Read $placed GetPackage]
-    if {[::QuickToolsDbo::Null $package]} {error "Cached package is unavailable."}
+    if {[::QuickToolsDbo::Null $package]} {error "\u65E0\u6CD5\u8BFB\u53D6\u7F13\u5B58\u4E2D\u7684\u5668\u4EF6\u5C01\u88C5\u3002"}
     set size [::QuickToolsDbo::Read $package GetSize]
-    if {![string is integer -strict $size] || $size < 1} {error "Cached package size is unavailable."}
+    if {![string is integer -strict $size] || $size < 1} {error "\u65E0\u6CD5\u8BFB\u53D6\u5C01\u88C5\u7684\u5355\u5143\u6570\u91CF\u3002"}
     return [list $placed $package $size]
 }
 
 proc ::PageAutoAnnotate::PackageMember {part occurrence {packageInfo {}}} {
     if {$packageInfo eq ""} {set packageInfo [PartPackage $part]}
     foreach {placed package size} $packageInfo break
-    if {$size <= 1} {error "The package has no separate units."}
+    if {$size <= 1} {error "\u591A\u4E2A\u5668\u4EF6\u5171\u7528\u540C\u4E00\u4F4D\u53F7\uFF0C\u4F46\u5C01\u88C5\u53EA\u6709\u4E00\u4E2A\u5355\u5143\u3002\u8BF7\u5148\u5904\u7406\u91CD\u53F7\u3002"}
     set unit [string trim [::QuickToolsDbo::String $placed GetDeviceDesignator]]
-    if {$unit eq ""} {error "The package unit is unavailable."}
+    if {$unit eq ""} {error "\u65E0\u6CD5\u786E\u5B9A\u5668\u4EF6\u7684\u5355\u5143\u6807\u8BC6\u3002"}
     if {![::QuickToolsDbo::Null $occurrence]} {
         set occurrenceUnit [string trim [::QuickToolsDbo::String $occurrence GetDesignator]]
         if {![string equal -nocase $unit $occurrenceUnit]} {
-            error "Instance and occurrence unit designators disagree."
+            error "\u5668\u4EF6\u5B9E\u4F8B\u4E0E\u5C42\u6B21\u5B9E\u4F8B\u7684\u5355\u5143\u6807\u8BC6\u4E0D\u4E00\u81F4\u3002"
         }
     }
     return [list $package $size [string toupper $unit]]
@@ -950,31 +1008,31 @@ proc ::PageAutoAnnotate::ConfirmGroup {records skipName} {
         set part [lindex $record 0]
         if {![lindex [ReferenceForm $effective] 2]} {
             if {[catch {PartPackage $part} packageInfo]} {
-                set skip "Package size could not be verified for the unnumbered part: $packageInfo"
+                set skip "\u65E0\u6CD5\u6838\u5B9E\u672A\u7F16\u53F7\u5668\u4EF6\u7684\u5355\u5143\u6570\u91CF\uFF0C\u5DF2\u4FDD\u7559\u539F\u4F4D\u53F7\u3002$packageInfo"
                 return $records
             }
             if {[lindex $packageInfo 2] > 1} {
-                error "A multi-unit component needs a package reference before reannotation."
+                error "\u8BF7\u5148\u4E3A\u591A\u5355\u5143\u5668\u4EF6\u8BBE\u7F6E\u5171\u7528\u4F4D\u53F7\uFF0C\u518D\u6267\u884C\u91CD\u6392\u3002"
             }
         }
         if {$groupSize > 1 || [join $suffixes {}] ne ""} {
             set packageInfo [PartPackage $part]
             if {$groupSize == 1 && [lindex $packageInfo 2] == 1} {
-                set skip "Single-unit reference with a letter suffix; preserved as entered."
+                set skip "\u5355\u5355\u5143\u5668\u4EF6\u7684\u4F4D\u53F7\u5E26\u5B57\u6BCD\u540E\u7F00\uFF0C\u5DF2\u4FDD\u7559\u539F\u4F4D\u53F7\u3002"
                 return $records
             }
             set identity [PackageMember $part [lindex $record 6] $packageInfo]
             foreach {cache size unit} $identity break
-            if {$package ne "" && $cache ne $package} {error "The reference is used by different cached packages."}
-            if {[info exists usedUnits($unit)]} {error "Unit $unit occurs more than once."}
+            if {$package ne "" && $cache ne $package} {error "\u540C\u4E00\u4F4D\u53F7\u5BF9\u5E94\u4E0D\u540C\u5C01\u88C5\uFF0C\u8BF7\u5148\u5904\u7406\u91CD\u53F7\u3002"}
+            if {[info exists usedUnits($unit)]} {error "\u5355\u5143 $unit \u91CD\u590D\u51FA\u73B0\uFF0C\u8BF7\u6838\u5BF9\u4F4D\u53F7\u3002"}
             foreach suffix $suffixes {
                 if {$suffix ne "" && ![string equal -nocase $unit $suffix]} {
-                    error "Reference suffix $suffix does not match package unit $unit."
+                    error "\u4F4D\u53F7\u540E\u7F00 $suffix \u4E0E\u5C01\u88C5\u5355\u5143 $unit \u4E0D\u4E00\u81F4\u3002"
                 }
             }
             set package $cache
             set usedUnits($unit) 1
-            if {[array size usedUnits] > $size} {error "More units share the reference than the package defines."}
+            if {[array size usedUnits] > $size} {error "\u5171\u7528\u8BE5\u4F4D\u53F7\u7684\u5355\u5143\u6570\u91CF\u8D85\u51FA\u5C01\u88C5\u5B9A\u4E49\u3002"}
         }
         lappend members [linsert $record end $identity]
     }
@@ -984,7 +1042,7 @@ proc ::PageAutoAnnotate::ConfirmGroup {records skipName} {
 proc ::PageAutoAnnotate::CheckGroupMember {record} {
     set expected [lindex $record 9]
     if {$expected ne "" && [PackageMember [lindex $record 0] [lindex $record 6]] ne $expected} {
-        error "Package unit changed on [lindex $record 2] ([lindex $record 7])."
+        error "[lindex $record 2] \u7684\u5668\u4EF6 [lindex $record 7] \u5728\u91CD\u6392\u671F\u95F4\u53D1\u751F\u4E86\u5355\u5143\u53D8\u5316\u3002"
     }
 }
 
@@ -1106,25 +1164,28 @@ proc ::PageAutoAnnotate::ReadReferenceProperty {pObject} {
 proc ::PageAutoAnnotate::CollectPartOccurrences {pDesign pStatus pOccurrencesName} {
     upvar 1 $pOccurrencesName lOccurrences
     array set lOccurrences {}
-    if {[catch {set lReused [$pDesign DesignHasReusedSchematics]}] || $lReused} {
-        return "A reused schematic was found; occurrence references cannot be changed safely."
+    if {[catch {set lReused [$pDesign DesignHasReusedSchematics]}]} {
+        return "\u65E0\u6CD5\u68C0\u67E5\u539F\u7406\u56FE\u7684\u5C42\u6B21\u590D\u7528\u60C5\u51B5\uFF0C\u5DF2\u505C\u6B62\u91CD\u6392\u3002"
+    }
+    if {$lReused} {
+        return "\u68C0\u6D4B\u5230\u91CD\u590D\u5F15\u7528\u7684\u539F\u7406\u56FE\uFF0C\u65E0\u6CD5\u5B89\u5168\u91CD\u6392\u5C42\u6B21\u5B9E\u4F8B\u7684\u4F4D\u53F7\u3002"
     }
     # Capture may still display occurrence-level Reference values even when
     # DesignHasOccurrenceProperties reports false.  Build the root occurrence
     # and enumerate it unconditionally so mixed instance/occurrence designs do
     # not update only a subset of the visible references.
     if {[catch {set lRootExists [$pDesign IsRootOccurrenceExisting]}]} {
-        return "The root design occurrence could not be checked."
+        return "\u65E0\u6CD5\u68C0\u67E5\u8BBE\u8BA1\u7684\u6839\u5C42\u6B21\u5B9E\u4F8B\u3002"
     }
     if {!$lRootExists} {
         set lRoot "NULL"
         if {[catch {set lRoot [$pDesign GetRootOccurrence $pStatus]}] ||
             $lRoot == "NULL" || $lRoot == ""} {
-            return "The root design occurrence could not be created."
+            return "\u65E0\u6CD5\u5EFA\u7ACB\u8BBE\u8BA1\u7684\u6839\u5C42\u6B21\u5B9E\u4F8B\u3002"
         }
     }
     if {[catch {DboDesignOccurrencesIter quickToolsOccurrencesIter $pDesign}]} {
-        return "The design occurrences could not be read."
+        return "\u65E0\u6CD5\u8BFB\u53D6\u8BBE\u8BA1\u4E2D\u7684\u5C42\u6B21\u5B9E\u4F8B\u3002"
     }
     set lError ""
     if {[catch {
@@ -1132,21 +1193,21 @@ proc ::PageAutoAnnotate::CollectPartOccurrences {pDesign pStatus pOccurrencesNam
         while {1} {
             set lOccurrence [::QuickToolsDbo::Next quickToolsOccurrencesIter NextOccurrence]
             if {[::QuickToolsDbo::Null $lOccurrence]} {break}
-            if {[info exists lSeen($lOccurrence)]} {error "The occurrence iterator repeated an object."}
+            if {[info exists lSeen($lOccurrence)]} {error "\u8BFB\u53D6\u5C42\u6B21\u5B9E\u4F8B\u65F6\u91CD\u590D\u8FD4\u56DE\u4E86\u540C\u4E00\u5BF9\u8C61\u3002"}
             set lSeen($lOccurrence) 1
             set lPart [$lOccurrence GetPartInst $pStatus]
             if {![::QuickToolsDbo::Null $lPart]} {
                 ::QuickToolsDbo::Check $pStatus GetPartInst
                 if {[::OrCADQuickTools::IsPlacedPart $lPart]} {
                     if {[info exists lOccurrences($lPart)]} {
-                        error "A component has multiple occurrences."
+                        error "\u540C\u4E00\u5668\u4EF6\u5BF9\u5E94\u591A\u4E2A\u5C42\u6B21\u5B9E\u4F8B\u3002"
                     }
                     set lOccurrences($lPart) $lOccurrence
                 }
             }
         }
     } lReadError]} {
-        set lError "The design occurrences could not be read: $lReadError"
+        set lError "\u65E0\u6CD5\u8BFB\u53D6\u8BBE\u8BA1\u4E2D\u7684\u5C42\u6B21\u5B9E\u4F8B\u3002$lReadError"
     }
     catch {rename quickToolsOccurrencesIter {}}
     return $lError
@@ -1158,13 +1219,13 @@ proc ::PageAutoAnnotate::SetReference {pPart pReference {pExpected ""}} {
     set lVisible [::PageAutoAnnotate::ReadReferenceProperty $pPart]
     if {![lindex $lVisible 0] || ![string equal -nocase [lindex $lVisible 1] $pExpected]} {
         if {![::TitleBlockSync::WriteProperty $pPart "Reference" $pExpected]} {
-            puts "Reference property write failed: $pExpected"
+            puts "\u5199\u5165\u4F4D\u53F7\u5C5E\u6027\u5931\u8D25\uFF0C\u76EE\u6807\u4F4D\u53F7\u4E3A $pExpected\u3002"
             return 0
         }
         set lVisible [::PageAutoAnnotate::ReadReferenceProperty $pPart]
     }
     if {![lindex $lVisible 0] || ![string equal -nocase [lindex $lVisible 1] $pExpected]} {
-        puts "Reference property read-back failed: target=$pExpected, actual=[lindex $lVisible 1]"
+        puts "\u4F4D\u53F7\u56DE\u8BFB\u5931\u8D25\uFF0C\u9884\u671F $pExpected\uFF0C\u5B9E\u9645\u4E3A [lindex $lVisible 1]\u3002"
         return 0
     }
     return 1
@@ -1213,16 +1274,16 @@ proc ::PageAutoAnnotate::ApplyPageNumbers {pPagePlan pPageCount pJournalName} {
             foreach {lProperty lValue lOldIndex} [list "Page Number" $lNumber 1 "Page Count" $pPageCount 2] {
                 lappend lJournal [list $lTitleBlock $lProperty [lindex [lindex $lTitleRecord $lOldIndex] 1]]
                 if {![::TitleBlockSync::WriteProperty $lTitleBlock $lProperty $lValue]} {
-                    error "Could not update $lProperty on $lPageName."
+                    error "\u65E0\u6CD5\u66F4\u65B0 $lPageName \u6807\u9898\u680F\u4E2D\u7684 $lProperty\u3002"
                 }
             }
             set lVisibleNumber [::PageAutoAnnotate::ReadTitleProperty $lTitleBlock "Page Number"]
             set lVisibleCount [::PageAutoAnnotate::ReadTitleProperty $lTitleBlock "Page Count"]
             if {![lindex $lVisibleNumber 0] || [lindex $lVisibleNumber 1] != $lNumber ||
                 ![lindex $lVisibleCount 0] || [lindex $lVisibleCount 1] != $pPageCount} {
-                error "Title-block Page Number / Page Count did not change on $lPageName (read back: [lindex $lVisibleNumber 1] / [lindex $lVisibleCount 1])."
+                error "$lPageName \u7684\u9875\u7801\u548C\u603B\u9875\u6570\u6821\u9A8C\u5931\u8D25\u3002\n\u9884\u671F\uFF1A$lNumber / $pPageCount\n\u5B9E\u9645\uFF1A[lindex $lVisibleNumber 1] / [lindex $lVisibleCount 1]"
             }
-            catch {puts "Page numbering verified: $lPageName -> $lNumber / $pPageCount"}
+            catch {puts "\u9875\u7801\u6821\u9A8C\u901A\u8FC7\uFF1A$lPageName \u2192 $lNumber / $pPageCount"}
         }
     }
 }
@@ -1232,10 +1293,10 @@ proc ::PageAutoAnnotate::RestorePageNumbers {pJournal} {
     for {set i [expr {[llength $pJournal] - 1}]} {$i >= 0} {incr i -1} {
         foreach {lTitleBlock lProperty lOriginal} [lindex $pJournal $i] break
         if {[catch {
-            if {![::TitleBlockSync::WriteProperty $lTitleBlock $lProperty $lOriginal]} {error "Write failed."}
+            if {![::TitleBlockSync::WriteProperty $lTitleBlock $lProperty $lOriginal]} {error "\u6062\u590D\u539F\u5C5E\u6027\u65F6\u5199\u5165\u5931\u8D25\u3002"}
             set lRestored [::PageAutoAnnotate::ReadTitleProperty $lTitleBlock $lProperty]
             if {![lindex $lRestored 0] || ![string equal [lindex $lRestored 1] $lOriginal]} {
-                error "Read-back failed."
+                error "\u6062\u590D\u539F\u5C5E\u6027\u540E\u56DE\u8BFB\u6821\u9A8C\u5931\u8D25\u3002"
             }
         }]} {incr lFailures}
     }
@@ -1294,7 +1355,7 @@ proc ::PageAutoAnnotate::ResolveNamedPageOrder {pPagePlan pInvalidPagesName} {
     foreach lPageRecord $pPagePlan {
         set lPageName [string trim [lindex $lPageRecord 2]]
         if {$lPageName == ""} {
-            lappend lInvalidPages "(empty page name)"
+            lappend lInvalidPages "\u6709\u9875\u9762\u7684\u9875\u540D\u4E3A\u7A7A\u3002"
         }
     }
     if {[llength $lInvalidPages] > 0} {
@@ -1306,7 +1367,7 @@ proc ::PageAutoAnnotate::ResolveNamedPageOrder {pPagePlan pInvalidPagesName} {
         set lPageName [lindex $lPageRecord 2]
         if {$lPreviousName != "" &&
             [::PageAutoAnnotate::CompareNaturalPageNames $lPreviousName $lPageName] == 0} {
-            lappend lInvalidPages "$lPageName (same sort position as $lPreviousName)"
+            lappend lInvalidPages "$lPageName \u4E0E $lPreviousName \u7684\u6392\u5E8F\u4F4D\u7F6E\u76F8\u540C\uFF0C\u8BF7\u68C0\u67E5\u9875\u540D\u3002"
         }
         set lPreviousName $lPageName
     }
@@ -1357,15 +1418,15 @@ proc ::PageAutoAnnotate::CollectDesign {pDesign pStatus pMode pRecordsName pPref
         set lPage [lindex $lPageRecord 1]
         incr lPageCount
         set lPageName [::TitleBlockSync::GetObjectString $lPage GetName]
-        if {$lPageName eq ""} {error "A schematic page has no readable name."}
+        if {$lPageName eq ""} {error "\u65E0\u6CD5\u8BFB\u53D6\u539F\u7406\u56FE\u9875\u540D\u3002"}
         set lPageNumber [::PageReferenceFix::GetCurrentPageNumber $lPage $pStatus]
         if {$lPageNumber <= 0} {
-            lappend lInvalidPages "$lPageName (Page Number unavailable)"
+            lappend lInvalidPages "$lPageName \u7F3A\u5C11\u6709\u6548\u7684\u9875\u7801\uFF08Page Number\uFF09\u3002"
         } else {
             lappend lPageOccurrences($lPageNumber) $lPageName
         }
         if {[catch {::QuickToolsDbo::Objects $lPage NewPartInstsIter NextPartInst delete_DboPagePartInstsIter} lParts]} {
-            error "$lPageName: $lParts"
+            error "\u65E0\u6CD5\u8BFB\u53D6 $lPageName \u7684\u5668\u4EF6\u3002$lParts"
         }
         foreach lPart $lParts {
             if {![::OrCADQuickTools::IsPlacedPart $lPart]} {
@@ -1373,25 +1434,25 @@ proc ::PageAutoAnnotate::CollectDesign {pDesign pStatus pMode pRecordsName pPref
                 continue
             }
             set lPartReference [::PageReferenceFix::GetReference $lPart]
-            if {$lPartReference eq ""} {error "$lPageName (component reference unavailable)"}
+            if {$lPartReference eq ""} {error "$lPageName \u4E2D\u6709\u5668\u4EF6\u7684\u4F4D\u53F7\u65E0\u6CD5\u8BFB\u53D6\u3002"}
             set lOccurrence ""
             set lOccurrenceReference ""
             if {[info exists lPartOccurrences($lPart)]} {
                 set lOccurrence $lPartOccurrences($lPart)
                 set lOccurrenceValue [::PageAutoAnnotate::ReadReferenceProperty $lOccurrence]
                 if {![lindex $lOccurrenceValue 0] || [lindex $lOccurrenceValue 1] eq ""} {
-                    error "$lPageName (occurrence reference unavailable for $lPartReference)"
+                    error "$lPageName \u4E2D\u7684 $lPartReference \u65E0\u6CD5\u8BFB\u53D6\u5C42\u6B21\u5B9E\u4F8B\u4F4D\u53F7\u3002"
                 }
                 set lOccurrenceReference [lindex $lOccurrenceValue 1]
             } elseif {$lOccurrenceMode} {
-                error "$lPageName (component occurrence missing for $lPartReference)"
+                error "$lPageName \u4E2D\u7684 $lPartReference \u7F3A\u5C11\u5BF9\u5E94\u7684\u5C42\u6B21\u5B9E\u4F8B\u3002"
             }
             set lOldReference $lPartReference
             if {$lOccurrenceReference ne ""} {set lOldReference $lOccurrenceReference}
             if {[catch {
                 foreach {lBase lSuffix lAssigned} [ReferenceForm $lOldReference] break
                 set lInstanceBase [lindex [ReferenceForm $lPartReference] 0]
-            } lError]} {error "$lPageName: $lError"}
+            } lError]} {error "$lPageName\uFF1A$lError"}
             set lPrefix [GetPrefix $lBase]
             set lReferenceKey [list $lPrefix [string toupper $lBase]]
             set lGroupKey $lReferenceKey
@@ -1403,9 +1464,11 @@ proc ::PageAutoAnnotate::CollectDesign {pDesign pStatus pMode pRecordsName pPref
             }
             foreach {lX lY} [GetCoordinates $lPart $pStatus] break
             lappend lGroupRecords($lGroupKey) [list $lPart $lPageNumber $lPageName $lX $lY $lPage $lOccurrence $lPartReference $lOccurrenceReference]
-            lappend lExistingOwners($lReferenceKey) $lGroupKey
+            # Record the page of each alias, including units on other sheets.
+            set lOwner [list $lGroupKey $lPageNumber $lPageName]
+            lappend lExistingOwners($lReferenceKey) $lOwner
             set lInstanceKey [list [GetPrefix $lInstanceBase] [string toupper $lInstanceBase]]
-            if {$lInstanceKey ne $lReferenceKey} {lappend lExistingOwners($lInstanceKey) $lGroupKey}
+            if {$lInstanceKey ne $lReferenceKey} {lappend lExistingOwners($lInstanceKey) $lOwner}
             incr lPartCount
         }
     }
@@ -1414,7 +1477,7 @@ proc ::PageAutoAnnotate::CollectDesign {pDesign pStatus pMode pRecordsName pPref
             set pageNames {}
             foreach record $lGroupRecords($key) {lappend pageNames [lindex $record 2]}
             set pages [join [lsort -unique $pageNames] { / }]
-            lappend lInvalidPages "$lGroupOldReference($key) on $pages: $members"
+            lappend lInvalidPages "$lGroupOldReference($key)\uFF08$pages\uFF09\uFF1A$members"
         } elseif {$skipReason ne ""} {
             set lSkippedGroups($key) $skipReason
         } else {
@@ -1427,10 +1490,25 @@ proc ::PageAutoAnnotate::CollectDesign {pDesign pStatus pMode pRecordsName pPref
     }
     foreach lPageNumber [array names lPageOccurrences] {
         if {[llength $lPageOccurrences($lPageNumber)] > 1} {
-            lappend lInvalidPages "Page Number $lPageNumber is used by [join $lPageOccurrences($lPageNumber) { / }]"
+            lappend lInvalidPages "\u9875\u7801 $lPageNumber \u91CD\u590D\uFF0C\u8BF7\u68C0\u67E5 [join $lPageOccurrences($lPageNumber) { / }]\u3002"
         }
     }
     return 1
+}
+
+# Reassigned groups vacate their old numbers, even for swaps and linked units.
+# All other owners keep their instance and occurrence numbers.
+proc ::PageAutoAnnotate::ReservedPages {key ownersName selectedName} {
+    upvar 1 $ownersName owners $selectedName selected
+    if {![info exists owners($key)]} {return {}}
+    set pages {}
+    foreach owner $owners($key) {
+        foreach {group number name} $owner break
+        if {![info exists selected($group)]} {
+            lappend pages "\u7B2C $number \u9875\uFF08$name\uFF09"
+        }
+    }
+    return [lsort -unique -dictionary $pages]
 }
 
 proc ::PageAutoAnnotate::RestoreOriginalReferences {pPlan pRecordsName} {
@@ -1459,33 +1537,41 @@ proc ::PageAutoAnnotate::Run {pMode} {
     variable Busy
     if {[info exists Busy] && $Busy} {return}
     set Busy 1
-    set title "Reference Reannotation"
+    set title "\u91CD\u6392\u5668\u4EF6\u4F4D\u53F7"
     set code [catch {
         if {$pMode eq "pages"} {
-            set title "Page Number Reset"
+            set title "\u91CD\u7F6E\u9875\u7801\u548C\u603B\u9875\u6570"
             ResetPageNumbers
         } else {
             Reannotate $pMode
         }
     } message]
     set Busy 0
-    if {$code} {catch {tk_messageBox -type ok -icon error -title $title -message $message}}
+    if {$code} {
+        if {$pMode eq "pages"} {
+            set message "\u9875\u7801\u91CD\u7F6E\u672A\u5B8C\u6210\u3002\u8BF7\u68C0\u67E5\u539F\u7406\u56FE\u548C\u6807\u9898\u680F\u3002\n\n$message"
+        } else {
+            set message "\u4F4D\u53F7\u91CD\u6392\u672A\u5B8C\u6210\u3002\u8BF7\u68C0\u67E5\u8BBE\u8BA1\u548C\u539F\u7406\u56FE\u9875\u3002\n\n$message"
+        }
+        catch {tk_messageBox -type ok -icon error -title $title -message $message}
+    }
 }
 
 proc ::PageAutoAnnotate::Reannotate {pMode} {
+    set lTitle "\u91CD\u6392\u5668\u4EF6\u4F4D\u53F7"
     set lDesign [::TitleBlockSync::GetActiveDesign]
     if {$lDesign == "NULL" || $lDesign == ""} {
-        catch {tk_messageBox -type ok -icon warning -title "Reference Reannotation" \
-            -message "No active design was found."}
-        puts "Reference reannotation: no active design."
+        catch {tk_messageBox -type ok -icon warning -title $lTitle \
+            -message "\u8BF7\u5148\u6253\u5F00\u9700\u8981\u91CD\u6392\u4F4D\u53F7\u7684\u8BBE\u8BA1\u3002"}
+        puts "\u4F4D\u53F7\u91CD\u6392\uFF1A\u672A\u627E\u5230\u6D3B\u52A8\u8BBE\u8BA1\u3002"
         return
     }
 
     set lCurrentPage "NULL"
     catch {set lCurrentPage [GetActivePage]}
     if {$pMode == "current" && ($lCurrentPage == "NULL" || $lCurrentPage == "")} {
-        catch {tk_messageBox -type ok -icon warning -title "Reference Reannotation" \
-            -message "No active schematic page was found."}
+        catch {tk_messageBox -type ok -icon warning -title $lTitle \
+            -message "\u8BF7\u5148\u6253\u5F00\u9700\u8981\u91CD\u6392\u4F4D\u53F7\u7684\u539F\u7406\u56FE\u9875\u3002"}
         return
     }
 
@@ -1497,8 +1583,8 @@ proc ::PageAutoAnnotate::Reannotate {pMode} {
         if {[catch {::PageReferenceFix::GetCurrentPageNumber $lCurrentPage $lStatus} lCurrentPageNumber] ||
             $lCurrentPageNumber <= 0} {
             catch {$lStatus -delete}
-            catch {tk_messageBox -type ok -icon error -title "Reference Reannotation" \
-                -message "The current page number could not be determined."}
+            catch {tk_messageBox -type ok -icon error -title $lTitle \
+                -message "\u65E0\u6CD5\u786E\u5B9A\u5F53\u524D\u9875\u7801\uFF0C\u8BF7\u68C0\u67E5\u6807\u9898\u680F\u4E2D\u7684 Page Number\u3002"}
             return
         }
     }
@@ -1519,16 +1605,16 @@ proc ::PageAutoAnnotate::Reannotate {pMode} {
         catch {$lStatus -delete}
         set lDetail [join $lInvalidPages {, }]
         if {$lReadCode} {set lDetail $lReadResult}
-        if {$lDetail == ""} {set lDetail "The schematic pages could not be read."}
-        catch {tk_messageBox -type ok -icon error -title "Reference Reannotation" \
-            -message "$lDetail\n\nNo changes were made."}
+        if {$lDetail == ""} {set lDetail "\u65E0\u6CD5\u8BFB\u53D6\u539F\u7406\u56FE\u9875\u9762\u3002"}
+        catch {tk_messageBox -type ok -icon error -title $lTitle \
+            -message "\u8BFB\u53D6\u8BBE\u8BA1\u5931\u8D25\uFF0C\u672A\u4F5C\u4EFB\u4F55\u4FEE\u6539\u3002\n\n$lDetail"}
         return
     }
 
     if {[llength $lInvalidPages] > 0} {
         catch {$lStatus -delete}
-        catch {tk_messageBox -type ok -icon error -title "Reference Reannotation" \
-            -message "Reannotation cannot continue safely. Page names, title-block properties, and component references must be readable and unambiguous. No changes were made.\n\nDetails: [join $lInvalidPages {, }]"}
+        catch {tk_messageBox -type ok -icon error -title $lTitle \
+            -message "\u4F4D\u53F7\u91CD\u6392\u5DF2\u505C\u6B62\uFF0C\u672A\u4F5C\u4EFB\u4F55\u4FEE\u6539\u3002\u8BF7\u68C0\u67E5\u4EE5\u4E0B\u9879\u76EE\u3002\n\n[join $lInvalidPages "\n"]"}
         return
     }
 
@@ -1577,30 +1663,20 @@ proc ::PageAutoAnnotate::Reannotate {pMode} {
 
     set lSkipSummary ""
     if {[llength $lSkippedInScope]} {
-        foreach lSkipped $lSkippedInScope {puts "Reference reannotation skipped: $lSkipped"}
-        set lSkipSummary "\nSkipped references: [llength $lSkippedInScope]\n[join [lrange $lSkippedInScope 0 4] \n]"
-        if {[llength $lSkippedInScope] > 5} {append lSkipSummary "\nSee Command Window for the full list."}
+        foreach lSkipped $lSkippedInScope {puts "\u4F4D\u53F7\u91CD\u6392\u9884\u89C8\uFF1A\u4FDD\u7559 $lSkipped"}
+        set lSkipSummary "\n\u4FDD\u7559\u539F\u4F4D\u53F7\uFF1A[llength $lSkippedInScope] \u4E2A\n[join [lrange $lSkippedInScope 0 4] \n]"
+        if {[llength $lSkippedInScope] > 5} {append lSkipSummary "\n\u5176\u4F59\u6761\u76EE\u8BF7\u67E5\u770B\u547D\u4EE4\u7A97\u53E3\u3002"}
     }
     if {[array size lSelectedGroups] == 0} {
         catch {$lStatus -delete}
-        catch {tk_messageBox -type ok -icon warning -title "Reference Reannotation" \
-            -message "No references were changed in the selected scope.$lSkipSummary"}
+        catch {tk_messageBox -type ok -icon warning -title $lTitle \
+            -message "\u5F53\u524D\u8303\u56F4\u5185\u6CA1\u6709\u53EF\u91CD\u6392\u7684\u5668\u4EF6\uFF0C\u672A\u4FEE\u6539\u4EFB\u4F55\u4F4D\u53F7\u3002$lSkipSummary"}
         return
     }
 
-    # Reserve the base numbers of preserved references, including their
-    # instance/occurrence aliases, until all planned writes have finished.
-    array set lReservedTargets {}
-    if {[array size lSkippedGroups]} {
-        foreach lExisting [array names lExistingOwners] {
-            foreach lOwner $lExistingOwners($lExisting) {
-                if {[info exists lSkippedGroups($lOwner)]} {
-                    set lReservedTargets($lExisting) 1
-                    break
-                }
-            }
-        }
-    }
+    # Log only numbers actually reached during planning. A cancelled preview
+    # or an exhausted range must not leave a partially renumbered design.
+    set lOccupiedCount 0
     set lPlan {}
     set lPlanError ""
     foreach lBucketKey [lsort -command ::PageAutoAnnotate::CompareBucketKeys [array names lBuckets]] {
@@ -1609,30 +1685,39 @@ proc ::PageAutoAnnotate::Reannotate {pMode} {
         set lSorted [::PageAutoAnnotate::SortSpatial $lBuckets($lBucketKey)]
         set lMaxPerPrefix [expr {$::PageReferenceFix::NumbersPerPage - 1}]
         if {[llength $lSorted] > $lMaxPerPrefix} {
-            set lPlanError "Page $lPageNumber has more than $lMaxPerPrefix $lPrefix references."
+            set lPlanError "\u7B2C $lPageNumber \u9875\u9700\u8981 [llength $lSorted] \u4E2A $lPrefix \u4F4D\u53F7\uFF0C\u8D85\u8FC7\u6BCF\u9875 $lMaxPerPrefix \u4E2A\u7684\u4E0A\u9650\u3002"
             break
         }
         set lSequence 1
+        set lReservedInRange 0
         foreach lSpatialRecord $lSorted {
             set lGroupKey [lindex $lSpatialRecord 0]
             while {$lSequence <= $lMaxPerPrefix} {
                 set lNewReference "${lPrefix}[expr {$lPageNumber * $::PageReferenceFix::NumbersPerPage + $lSequence}]"
-                if {![info exists lReservedTargets([list $lPrefix $lNewReference])]} {break}
+                set lOccupiedPages [ReservedPages [list $lPrefix $lNewReference] lExistingOwners lSelectedGroups]
+                if {![llength $lOccupiedPages]} {break}
+                incr lReservedInRange
+                ::OrCADQuickTools::Log "\u4F4D\u53F7\u91CD\u6392\u9884\u89C8\uFF1A\u8DF3\u8FC7 $lNewReference\uFF0C\u5DF2\u7531[join $lOccupiedPages "\u3001"]\u5360\u7528\u3002"
                 incr lSequence
             }
             if {$lSequence > $lMaxPerPrefix} {
-                set lPlanError "Page $lPageNumber has insufficient free $lPrefix references after accounting for preserved references."
+                set lFree [expr {$lMaxPerPrefix - $lReservedInRange}]
+                set lPlanError "\u7B2C $lPageNumber \u9875\u7684 $lPrefix \u53F7\u6BB5\u4E0D\u8DB3\uFF0C\u9700\u8981 [llength $lSorted] \u4E2A\uFF0C\u53EF\u7528 $lFree \u4E2A\u3002\n\u8BF7\u5728\u65E5\u5FD7\u4E2D\u67E5\u770B\u88AB\u5360\u7528\u7684\u4F4D\u53F7\u548C\u6240\u5728\u9875\u3002"
                 break
             }
             lappend lPlan [list $lGroupKey $lGroupOldReference($lGroupKey) $lNewReference $lPrefix $lPageNumber $lAnchorPageName($lGroupKey)]
             incr lSequence
         }
+        incr lOccupiedCount $lReservedInRange
         if {$lPlanError ne ""} {break}
+    }
+    if {$lOccupiedCount} {
+        append lSkipSummary "\n\u8DF3\u8FC7\u5DF2\u5360\u7528\u7684\u4F4D\u53F7\uFF1A$lOccupiedCount \u4E2A\uFF08\u8BE6\u89C1\u65E5\u5FD7\uFF09"
     }
     if {$lPlanError != ""} {
         catch {$lStatus -delete}
-        catch {tk_messageBox -type ok -icon error -title "Reference Reannotation" \
-            -message "$lPlanError\nNo references were changed."}
+        catch {tk_messageBox -type ok -icon error -title $lTitle \
+            -message "$lPlanError\n\u672A\u4FEE\u6539\u4EFB\u4F55\u4F4D\u53F7\u3002"}
         return
     }
 
@@ -1640,14 +1725,14 @@ proc ::PageAutoAnnotate::Reannotate {pMode} {
     foreach lItem $lPlan {
         set lTargetKey [list [lindex $lItem 3] [string toupper [lindex $lItem 2]]]
         if {[info exists lPlannedTargets($lTargetKey)]} {
-            set lPlanError "The target reference [lindex $lItem 2] was generated more than once."
+            set lPlanError "\u76EE\u6807\u4F4D\u53F7 [lindex $lItem 2] \u5728\u91CD\u6392\u8BA1\u5212\u4E2D\u91CD\u590D\u51FA\u73B0\u3002"
             break
         }
         set lPlannedTargets($lTargetKey) [lindex $lItem 0]
         if {[info exists lExistingOwners($lTargetKey)]} {
             foreach lOwner $lExistingOwners($lTargetKey) {
-                if {![info exists lSelectedGroups($lOwner)]} {
-                    set lPlanError "Target reference [lindex $lItem 2] is already used outside the selected scope."
+                if {![info exists lSelectedGroups([lindex $lOwner 0])]} {
+                    set lPlanError "\u76EE\u6807\u4F4D\u53F7 [lindex $lItem 2] \u4ECD\u88AB\u91CD\u6392\u8303\u56F4\u5916\u7684\u7B2C [lindex $lOwner 1] \u9875\uFF08[lindex $lOwner 2]\uFF09\u5360\u7528\u3002"
                     break
                 }
             }
@@ -1658,8 +1743,8 @@ proc ::PageAutoAnnotate::Reannotate {pMode} {
     }
     if {$lPlanError != ""} {
         catch {$lStatus -delete}
-        catch {tk_messageBox -type ok -icon error -title "Reference Reannotation" \
-            -message "$lPlanError\nNo references were changed."}
+        catch {tk_messageBox -type ok -icon error -title $lTitle \
+            -message "$lPlanError\n\u672A\u4FEE\u6539\u4EFB\u4F55\u4F4D\u53F7\u3002"}
         return
     }
 
@@ -1668,25 +1753,22 @@ proc ::PageAutoAnnotate::Reannotate {pMode} {
         incr lObjectCount [llength $lGroupRecords([lindex $lItem 0])]
     }
     if {$pMode == "all"} {
-        set lScopeText "ALL schematic pages"
-        set lWarningText "This will reset all component references in the active design using each title block's existing Page Number. Page Number and Page Count will not be changed."
-    } else {
-        set lScopeText "current page $lCurrentPageNumber ($lCurrentPageName)"
-        set lWarningText "This will reset all component references on the current page. Linked multi-part units retain one shared reference."
-    }
-    if {$pMode == "all"} {
+        set lScopeText "\u5168\u90E8\u539F\u7406\u56FE\u9875"
+        set lWarningText "\u5C06\u6309\u73B0\u6709\u9875\u7801\u91CD\u6392\u5168\u90E8\u9875\u9762\u7684\u5668\u4EF6\u4F4D\u53F7\uFF0C\u9875\u7801\u548C\u603B\u9875\u6570\u4FDD\u6301\u4E0D\u53D8\u3002"
         set lScopePageCount [lindex $lStats 0]
     } else {
+        set lScopeText "\u7B2C $lCurrentPageNumber \u9875\uFF08$lCurrentPageName\uFF09"
+        set lWarningText "\u5C06\u91CD\u6392\u5F53\u524D\u9875\u5668\u4EF6\u4F4D\u53F7\u3002\u540C\u4E00\u5C01\u88C5\u7684\u8DE8\u9875\u5355\u5143\u4F1A\u540C\u6B65\u66F4\u65B0\u3002"
         set lScopePageCount 1
     }
     set lSkippedCount [lindex $lStats 2]
     set lConfirmation "cancel"
     catch {set lConfirmation [tk_messageBox -type okcancel -default cancel -icon warning \
-        -title "Reference Reannotation" \
-        -message "$lWarningText\n\nScope: $lScopeText\nPages: $lScopePageCount\nReferences to update: [llength $lPlan]\nPlaced units: $lObjectCount\nNon-annotatable objects in design: $lSkippedCount$lSkipSummary\nComponent order: left to right, then top to bottom\n\nPlease make sure the design is backed up before continuing."]}
+        -title $lTitle \
+        -message "$lWarningText\n\n\u8303\u56F4\uFF1A$lScopeText\n\u9875\u6570\uFF1A$lScopePageCount\n\u8BA1\u5212\u91CD\u6392\u4F4D\u53F7\uFF1A[llength $lPlan] \u4E2A\n\u5668\u4EF6\u5355\u5143\uFF1A$lObjectCount \u4E2A\n\u8BBE\u8BA1\u4E2D\u4E0D\u53C2\u4E0E\u7F16\u53F7\u7684\u5BF9\u8C61\uFF1A$lSkippedCount \u4E2A$lSkipSummary\n\u6392\u5E8F\uFF1A\u4ECE\u5DE6\u5230\u53F3\uFF0C\u518D\u4ECE\u4E0A\u5230\u4E0B\n\n\u8BF7\u786E\u8BA4\u5DF2\u5907\u4EFD\u8BBE\u8BA1\u3002\u662F\u5426\u7EE7\u7EED\uFF1F"]}
     if {$lConfirmation != "ok"} {
         catch {$lStatus -delete}
-        puts "Reference reannotation: cancelled."
+        puts "\u4F4D\u53F7\u91CD\u6392\u5DF2\u53D6\u6D88\uFF0C\u672A\u4FEE\u6539\u4EFB\u4F55\u4F4D\u53F7\u3002"
         return
     }
 
@@ -1715,7 +1797,7 @@ proc ::PageAutoAnnotate::Reannotate {pMode} {
             set lGroupKey [lindex $lItem 0]
             lappend lAttempted $lItem
             if {![::PageAutoAnnotate::ApplyReferenceToGroup $lGroupRecords($lGroupKey) $lTemporaryReferences($lGroupKey)]} {
-                error "Failed while assigning temporary references."
+                error "\u5206\u914D\u4E34\u65F6\u4F4D\u53F7\u5931\u8D25\uFF0C\u539F\u4F4D\u53F7\u4E3A [lindex $lItem 1]\u3002"
             }
         }
         set lFinalPhase 1
@@ -1723,7 +1805,7 @@ proc ::PageAutoAnnotate::Reannotate {pMode} {
             set lGroupKey [lindex $lItem 0]
             set lNewReference [lindex $lItem 2]
             if {![::PageAutoAnnotate::ApplyReferenceToGroup $lGroupRecords($lGroupKey) $lNewReference]} {
-                error "Failed while assigning $lNewReference."
+                error "\u5199\u5165\u76EE\u6807\u4F4D\u53F7 $lNewReference \u5931\u8D25\u3002"
             }
         }
         foreach lItem $lPlan {
@@ -1732,14 +1814,14 @@ proc ::PageAutoAnnotate::Reannotate {pMode} {
                 set lPartValue [::PageAutoAnnotate::ReadReferenceProperty [lindex $lRecord 0]]
                 set lExpected [ReferenceTarget $lTarget [lindex $lRecord 7]]
                 if {![lindex $lPartValue 0] || ![string equal -nocase [lindex $lPartValue 1] $lExpected]} {
-                    error "Reference read-back failed on [lindex $lRecord 2]: expected $lExpected, instance shows [lindex $lPartValue 1]."
+                    error "[lindex $lRecord 2] \u7684\u5668\u4EF6\u5B9E\u4F8B\u4F4D\u53F7\u6821\u9A8C\u5931\u8D25\uFF0C\u9884\u671F $lExpected\uFF0C\u5B9E\u9645\u4E3A [lindex $lPartValue 1]\u3002"
                 }
                 set lOccurrence [lindex $lRecord 6]
                 if {$lOccurrence != "" && $lOccurrence != "NULL"} {
                     set lVisibleValue [::PageAutoAnnotate::ReadReferenceProperty $lOccurrence]
                     set lExpected [ReferenceTarget $lTarget [lindex $lRecord 8]]
                     if {![lindex $lVisibleValue 0] || ![string equal -nocase [lindex $lVisibleValue 1] $lExpected]} {
-                        error "Reference read-back failed on [lindex $lRecord 2]: expected $lExpected, occurrence shows [lindex $lVisibleValue 1]."
+                        error "[lindex $lRecord 2] \u7684\u5C42\u6B21\u5B9E\u4F8B\u4F4D\u53F7\u6821\u9A8C\u5931\u8D25\uFF0C\u9884\u671F $lExpected\uFF0C\u5B9E\u9645\u4E3A [lindex $lVisibleValue 1]\u3002"
                     }
                 }
                 CheckGroupMember $lRecord
@@ -1756,16 +1838,16 @@ proc ::PageAutoAnnotate::Reannotate {pMode} {
         }
         set lRestoreFailures [::PageAutoAnnotate::RestoreOriginalReferences $lAttempted lGroupRecords]
         catch {Menu "View::Zoom::Redraw"}
-        catch {tk_messageBox -type ok -icon error -title "Reference Reannotation" \
-            -message "$lOperationError\n\nThe script attempted to restore the original references.\nRestore failures: $lRestoreFailures"}
-        puts "Reference reannotation failed: $lOperationError; restore-failures=$lRestoreFailures"
+        catch {tk_messageBox -type ok -icon error -title $lTitle \
+            -message "\u4F4D\u53F7\u91CD\u6392\u5931\u8D25\u3002$lOperationError\n\n\u5DF2\u5C1D\u8BD5\u6062\u590D\u539F\u4F4D\u53F7\uFF0C\u6062\u590D\u5931\u8D25\u9879\u6570\uFF1A$lRestoreFailures\u3002"}
+        puts "\u4F4D\u53F7\u91CD\u6392\u5931\u8D25\uFF1A$lOperationError \u6062\u590D\u5931\u8D25\u9879\u6570\uFF1A$lRestoreFailures\u3002"
         return
     }
 
     catch {Menu "View::Zoom::Redraw"}
-    catch {tk_messageBox -type ok -icon info -title "Reference Reannotation" \
-        -message "Reannotation complete.\n\nScope: $lScopeText\nReferences updated: [llength $lPlan]\nPlaced units: $lObjectCount\nNon-annotatable objects in design: $lSkippedCount$lSkipSummary\n\nPlease inspect and save the design."}
-    puts "Reference reannotation complete: mode=$pMode, pages=$lScopePageCount, references=[llength $lPlan], placed-units=$lObjectCount"
+    catch {tk_messageBox -type ok -icon info -title $lTitle \
+        -message "\u4F4D\u53F7\u91CD\u6392\u5B8C\u6210\u3002\n\n\u8303\u56F4\uFF1A$lScopeText\n\u5DF2\u91CD\u6392\u4F4D\u53F7\uFF1A[llength $lPlan] \u4E2A\n\u5668\u4EF6\u5355\u5143\uFF1A$lObjectCount \u4E2A\n\u8BBE\u8BA1\u4E2D\u4E0D\u53C2\u4E0E\u7F16\u53F7\u7684\u5BF9\u8C61\uFF1A$lSkippedCount \u4E2A$lSkipSummary\n\n\u8BF7\u68C0\u67E5\u7ED3\u679C\u540E\u4FDD\u5B58\u8BBE\u8BA1\u3002"}
+    puts "\u4F4D\u53F7\u91CD\u6392\u5B8C\u6210\uFF1A$lScopeText\uFF0C\u5171 $lScopePageCount \u9875\uFF0C\u91CD\u6392 [llength $lPlan] \u4E2A\u4F4D\u53F7\uFF0C\u6D89\u53CA $lObjectCount \u4E2A\u5355\u5143\uFF0C\u8DF3\u8FC7 $lOccupiedCount \u4E2A\u5DF2\u5360\u7528\u4F4D\u53F7\u3002"
 }
 
 proc ::PageAutoAnnotate::RunCurrent {} {
@@ -1783,8 +1865,8 @@ proc ::PageAutoAnnotate::RunPageNumbers {} {
 proc ::PageAutoAnnotate::ResetPageNumbers {} {
     set lDesign [::TitleBlockSync::GetActiveDesign]
     if {$lDesign == "NULL" || $lDesign == ""} {
-        catch {tk_messageBox -type ok -icon warning -title "Page Number Reset" \
-            -message "No active design was found."}
+        catch {tk_messageBox -type ok -icon warning -title "\u91CD\u7F6E\u9875\u7801\u548C\u603B\u9875\u6570" \
+            -message "\u8BF7\u5148\u6253\u5F00\u9700\u8981\u91CD\u7F6E\u9875\u7801\u7684\u8BBE\u8BA1\u3002"}
         return
     }
 
@@ -1795,14 +1877,14 @@ proc ::PageAutoAnnotate::ResetPageNumbers {} {
             foreach {lSchematic lPage} $lPageRecord break
             set lPageName [::TitleBlockSync::GetObjectString $lPage GetName]
             if {[catch {::PageAutoAnnotate::ReadPageTitleBlocks $lPage} lTitleRecords]} {
-                error "$lPageName: $lTitleRecords"
+                error "\u65E0\u6CD5\u8BFB\u53D6 $lPageName \u7684\u6807\u9898\u680F\u3002$lTitleRecords"
             }
             if {![llength $lTitleRecords]} {
-                lappend lInvalidPages "$lPageName (no title block)"
+                lappend lInvalidPages "$lPageName \u7F3A\u5C11\u6807\u9898\u680F\u3002"
             }
             foreach lTitleRecord $lTitleRecords {
                 if {![lindex [lindex $lTitleRecord 1] 0] || ![lindex [lindex $lTitleRecord 2] 0]} {
-                    lappend lInvalidPages "$lPageName (visible title-block properties unavailable)"
+                    lappend lInvalidPages "\u65E0\u6CD5\u8BFB\u53D6 $lPageName \u6807\u9898\u680F\u4E2D\u7684\u9875\u7801\u6216\u603B\u9875\u6570\u3002"
                     break
                 }
             }
@@ -1815,10 +1897,10 @@ proc ::PageAutoAnnotate::ResetPageNumbers {} {
             $lPagePlan lInvalidPages]
     }
     if {[llength $lPagePlan] == 0 || [llength $lInvalidPages] > 0} {
-        set lDetail [join $lInvalidPages {, }]
-        if {$lDetail == ""} {set lDetail "No schematic pages were found."}
-        catch {tk_messageBox -type ok -icon error -title "Page Number Reset" \
-            -message "Page numbers cannot be reset safely. No changes were made.\n\nDetails: $lDetail"}
+        set lDetail [join $lInvalidPages \n]
+        if {$lDetail == ""} {set lDetail "\u672A\u627E\u5230\u539F\u7406\u56FE\u9875\u3002"}
+        catch {tk_messageBox -type ok -icon error -title "\u91CD\u7F6E\u9875\u7801\u548C\u603B\u9875\u6570" \
+            -message "\u65E0\u6CD5\u91CD\u7F6E\u9875\u7801\uFF0C\u672A\u4F5C\u4EFB\u4F55\u4FEE\u6539\u3002\n\n$lDetail"}
         return
     }
 
@@ -1826,18 +1908,18 @@ proc ::PageAutoAnnotate::ResetPageNumbers {} {
     set lIndex 0
     foreach lPageRecord $lPagePlan {
         incr lIndex
-        puts "Page number reset order: $lIndex -> [lindex $lPageRecord 2]"
+        puts "\u9875\u7801\u91CD\u7F6E\u9884\u89C8\uFF1A\u7B2C $lIndex \u9875 \u2192 [lindex $lPageRecord 2]"
         if {$lIndex <= 8} {append lPreview "\n$lIndex. [lindex $lPageRecord 2]"}
     }
     if {$lIndex > 8} {
-        append lPreview "\n... [expr {$lIndex - 8}] more pages (see Command Window)"
+        append lPreview "\n\u53E6\u6709 [expr {$lIndex - 8}] \u9875\uFF0C\u5B8C\u6574\u987A\u5E8F\u89C1\u547D\u4EE4\u7A97\u53E3\u3002"
     }
     set lConfirmation "cancel"
     catch {set lConfirmation [tk_messageBox -type okcancel -default cancel -icon warning \
-        -title "Page Number Reset" \
-        -message "This will reset Page Number and Page Count only. Component references will not be changed.\n\nPages: [llength $lPagePlan]\nNew page order:$lPreview\n\nPlease make sure the design is backed up before continuing."]}
+        -title "\u91CD\u7F6E\u9875\u7801\u548C\u603B\u9875\u6570" \
+        -message "\u672C\u6B21\u4EC5\u91CD\u7F6E\u9875\u7801\uFF08Page Number\uFF09\u548C\u603B\u9875\u6570\uFF08Page Count\uFF09\uFF0C\u4E0D\u4FEE\u6539\u5668\u4EF6\u4F4D\u53F7\u3002\n\n\u5171 [llength $lPagePlan] \u9875\uFF0C\u65B0\u7684\u9875\u9762\u987A\u5E8F\u5982\u4E0B\u3002$lPreview\n\n\u8BF7\u786E\u8BA4\u5DF2\u5907\u4EFD\u8BBE\u8BA1\u3002\u662F\u5426\u7EE7\u7EED\uFF1F"]}
     if {$lConfirmation != "ok"} {
-        puts "Page number reset: cancelled."
+        puts "\u5DF2\u53D6\u6D88\u91CD\u7F6E\u9875\u7801\u3002"
         return
     }
 
@@ -1845,16 +1927,16 @@ proc ::PageAutoAnnotate::ResetPageNumbers {} {
     if {[catch {::PageAutoAnnotate::ApplyPageNumbers $lPagePlan [llength $lPagePlan] lJournal} lError]} {
         set lRestoreFailures [::PageAutoAnnotate::RestorePageNumbers $lJournal]
         catch {Menu "View::Zoom::Redraw"}
-        catch {tk_messageBox -type ok -icon error -title "Page Number Reset" \
-            -message "$lError\n\nThe script attempted to restore the original page properties.\nRestore failures: $lRestoreFailures"}
-        puts "Page number reset failed: $lError; restore-failures=$lRestoreFailures"
+        catch {tk_messageBox -type ok -icon error -title "\u91CD\u7F6E\u9875\u7801\u548C\u603B\u9875\u6570" \
+            -message "\u91CD\u7F6E\u9875\u7801\u5931\u8D25\u3002$lError\n\n\u5DF2\u5C1D\u8BD5\u6062\u590D\u539F\u9875\u7801\u548C\u603B\u9875\u6570\uFF0C\u6062\u590D\u5931\u8D25\u9879\u6570\uFF1A$lRestoreFailures\u3002"}
+        puts "\u9875\u7801\u91CD\u7F6E\u5931\u8D25\uFF1A$lError \u6062\u590D\u5931\u8D25\u9879\u6570\uFF1A$lRestoreFailures\u3002"
         return
     }
 
     catch {Menu "View::Zoom::Redraw"}
-    catch {tk_messageBox -type ok -icon info -title "Page Number Reset" \
-        -message "Page number reset complete.\n\nPages updated: [llength $lPagePlan]\nComponent references were not changed.\n\nPlease inspect and save the design."}
-    puts "Page number reset complete: pages=[llength $lPagePlan]"
+    catch {tk_messageBox -type ok -icon info -title "\u91CD\u7F6E\u9875\u7801\u548C\u603B\u9875\u6570" \
+        -message "\u9875\u7801\u548C\u603B\u9875\u6570\u5DF2\u66F4\u65B0\uFF0C\u5171 [llength $lPagePlan] \u9875\u3002\n\u5668\u4EF6\u4F4D\u53F7\u672A\u4FEE\u6539\u3002\n\n\u8BF7\u6838\u5BF9\u7ED3\u679C\u540E\u4FDD\u5B58\u8BBE\u8BA1\u3002"}
+    puts "\u9875\u7801\u91CD\u7F6E\u5B8C\u6210\uFF0C\u5171\u66F4\u65B0 [llength $lPagePlan] \u9875\u3002"
 }
 
 # -----------------------------------------------------------------------------
@@ -1904,11 +1986,11 @@ proc ::SelectedPinNetExport::ChooseOutputFile {} {
         return [file join $lInitialDirectory $lInitialFile]
     }
     set lOutputFile [tk_getSaveFile \
-        -title "Export Selected Part Pin-Net Table" \
+        -title "\u5BFC\u51FA\u6240\u9009\u5668\u4EF6\u7684\u5F15\u811A-\u7F51\u7EDC\u8868" \
         -initialdir $lInitialDirectory \
         -initialfile $lInitialFile \
         -defaultextension ".xlsx" \
-        -filetypes [list [list "Excel Workbook" ".xlsx"] [list "All Files" "*"]]]
+        -filetypes [list [list "Excel \u5DE5\u4F5C\u7C3F" ".xlsx"] [list "\u6240\u6709\u6587\u4EF6" "*"]]]
     return $lOutputFile
 }
 
@@ -1928,16 +2010,16 @@ proc ::SelectedPinNetExport::Run {} {
             puts $channel $message
             close $channel
             set channel ""
-        }]} {set details "\n\nDiagnostic log:\n$logFile"}
+        }]} {set details "\n\n\u8BCA\u65AD\u65E5\u5FD7\uFF1A\n$logFile"}
         if {$channel ne ""} {catch {close $channel}}
-        catch {tk_messageBox -type ok -icon error -title "Excel Export" -message "$message$details"}
-        puts "Pin-net export failed: $message"
+        catch {tk_messageBox -type ok -icon error -title "\u5BFC\u51FA\u6240\u9009\u5668\u4EF6\u7684\u5F15\u811A-\u7F51\u7EDC\u8868" -message "\u5BFC\u51FA\u5931\u8D25\u3002\n$message$details"}
+        puts "\u6240\u9009\u5668\u4EF6\u7684\u5F15\u811A-\u7F51\u7EDC\u8868\u5BFC\u51FA\u5931\u8D25\u3002$message"
     }
 }
 
 proc ::SelectedPinNetExport::Execute {} {
     set page [GetActivePage]
-    if {[::QuickToolsDbo::Null $page]} {error "Open a schematic page first."}
+    if {[::QuickToolsDbo::Null $page]} {error "\u8BF7\u5148\u6253\u5F00\u539F\u7406\u56FE\u9875\u3002"}
     set selection [GetSelectedObjects]
     set parts {}; set skipped 0
     array set seen {}
@@ -1950,12 +2032,12 @@ proc ::SelectedPinNetExport::Execute {} {
             incr skipped
         }
     }
-    if {![llength $parts]} {error "Select at least one schematic component."}
+    if {![llength $parts]} {error "\u8BF7\u81F3\u5C11\u9009\u4E2D\u4E00\u4E2A\u539F\u7406\u56FE\u5668\u4EF6\u3002"}
 
     set output [ChooseOutputFile]
     if {$output eq ""} {return}
     if {[GetActivePage] ne $page || [GetSelectedObjects] ne $selection} {
-        error "The page or selection changed while choosing the output file. Run the export again."
+        error "\u9009\u62E9\u4FDD\u5B58\u4F4D\u7F6E\u65F6\uFF0C\u5F53\u524D\u9875\u9762\u6216\u9009\u4E2D\u5BF9\u8C61\u53D1\u751F\u4E86\u53D8\u5316\u3002\u8BF7\u91CD\u65B0\u5BFC\u51FA\u3002"
     }
     if {![string equal -nocase [file extension $output] .xlsx]} {append output .xlsx}
 
@@ -1963,16 +2045,16 @@ proc ::SelectedPinNetExport::Execute {} {
     set rows {}; set noPins 0
     foreach part $parts {
         set reference [::PageReferenceFix::GetReference $part]
-        if {$reference eq ""} {error "$pageName: A selected part has no readable reference."}
+        if {$reference eq ""} {error "$pageName \u4E2D\u6709\u9009\u4E2D\u5668\u4EF6\u7684\u4F4D\u53F7\u65E0\u6CD5\u8BFB\u53D6\u3002"}
         set unitRows [::DesignPinNetExport::PartRows $page $pageName $part $reference]
         if {![llength $unitRows]} {incr noPins}
         foreach row $unitRows {lappend rows $row}
     }
-    if {![llength $rows]} {error "No pins were found on the selected schematic parts."}
+    if {![llength $rows]} {error "\u6240\u9009\u5668\u4EF6\u5747\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u5F15\u811A\u3002"}
     ::OrCADQuickTools::PinNetXlsx::WriteWorkbook $output $rows
-    catch {tk_messageBox -type ok -icon info -title "Excel Export" \
-        -message "Export complete.\n\nPlaced units: [llength $parts]\nPins: [llength $rows]\nUnits with no pins: $noPins\nOther selected objects skipped: $skipped\nFile: $output"}
-    puts "Pin-net export: placed-units=[llength $parts], pins=[llength $rows], zero-pin-units=$noPins, skipped=$skipped, file=$output"
+    catch {tk_messageBox -type ok -icon info -title "\u5BFC\u51FA\u6240\u9009\u5668\u4EF6\u7684\u5F15\u811A-\u7F51\u7EDC\u8868" \
+        -message "\u5BFC\u51FA\u5B8C\u6210\u3002\n\n\u5668\u4EF6\u5355\u5143\uFF1A[llength $parts]\n\u5F15\u811A\uFF1A[llength $rows]\n\u6CA1\u6709\u5F15\u811A\u7684\u5355\u5143\uFF1A$noPins\n\u8DF3\u8FC7\u7684\u5176\u4ED6\u5BF9\u8C61\uFF1A$skipped\n\n\u4FDD\u5B58\u4F4D\u7F6E\uFF1A\n$output"}
+    puts "\u6240\u9009\u5668\u4EF6\u7684\u5F15\u811A-\u7F51\u7EDC\u8868\u5BFC\u51FA\u5B8C\u6210\u3002\u5668\u4EF6\u5355\u5143 [llength $parts] \u4E2A\uFF0C\u5F15\u811A [llength $rows] \u4E2A\uFF0C\u65E0\u5F15\u811A\u5355\u5143 $noPins \u4E2A\uFF0C\u8DF3\u8FC7\u5176\u4ED6\u5BF9\u8C61 $skipped \u4E2A\u3002\u4FDD\u5B58\u4F4D\u7F6E\uFF1A$output"
 }
 
 # -----------------------------------------------------------------------------
@@ -2025,7 +2107,7 @@ proc ::QuickToolsHelp::ShortcutText {} {
 proc ::QuickToolsHelp::OpenRepository {} {
     variable Repository
     if {[catch {exec rundll32.exe url.dll,FileProtocolHandler $Repository &} message]} {
-        tk_messageBox -type ok -icon error -message $message
+        tk_messageBox -type ok -icon error -title "\u8BBF\u95EE\u9879\u76EE" -message "\u65E0\u6CD5\u6253\u5F00\u9879\u76EE\u9875\u9762\u3002\u8BF7\u5728\u6D4F\u89C8\u5668\u4E2D\u8BBF\u95EE\u4EE5\u4E0B\u5730\u5740\u3002\n$Repository\n\n$message"
     }
 }
 
@@ -2149,7 +2231,7 @@ proc ::QuickToolsHelp::Show {args} {
         }
     } problem]} {
         catch {destroy $w}
-        puts "Quick Tools help: $problem"
+        puts "\u5FEB\u6377\u5DE5\u5177\u5E2E\u52A9\u7A97\u53E3\u6253\u5F00\u5931\u8D25\uFF0C\u5DF2\u5207\u6362\u5230\u7B80\u7248\u5E2E\u52A9\u3002$problem"
         set message "[ShortcutText]\n\n\u7248\u672C $version\n$Repository"
         if {[tk_dialog $w "OrCAD \u5FEB\u6377\u5DE5\u5177" $message info 1 "\u8BBF\u95EE\u9879\u76EE" "\u5173\u95ED"] eq "0"} {
             OpenRepository
@@ -2187,14 +2269,14 @@ proc ::OrCADQuickTools::ValidateActions {definitions} {
     array set names {}
     array set keys {}
     foreach definition $definitions {
-        if {[llength $definition] != 6} {error "An action must have six fields: $definition"}
+        if {[llength $definition] != 6} {error "\u5FEB\u6377\u64CD\u4F5C\u914D\u7F6E\u5E94\u5305\u542B 6 \u4E2A\u5B57\u6BB5\u3002\u8BF7\u68C0\u67E5 $definition\u3002"}
         foreach {name key label enabler command context} $definition break
-        if {$name eq "" || $key eq "" || $label eq ""} {error "An action requires a name, hotkey and label."}
+        if {$name eq "" || $key eq "" || $label eq ""} {error "\u8BF7\u4E3A\u5FEB\u6377\u64CD\u4F5C\u586B\u5199\u540D\u79F0\u3001\u5FEB\u6377\u952E\u548C\u663E\u793A\u6587\u5B57\u3002"}
         set normalizedKey [string toupper $key]
-        if {[info exists names($name)]} {error "Duplicate action name: $name"}
-        if {[info exists keys($normalizedKey)]} {error "Duplicate hotkey: $key"}
+        if {[info exists names($name)]} {error "\u5FEB\u6377\u64CD\u4F5C\u540D\u79F0\u91CD\u590D\uFF1A$name"}
+        if {[info exists keys($normalizedKey)]} {error "\u5FEB\u6377\u952E\u91CD\u590D\uFF1A$key"}
         foreach callback [list $enabler $command] {
-            if {![llength [info commands $callback]]} {error "Action callback not defined: $callback"}
+            if {![llength [info commands $callback]]} {error "\u672A\u627E\u5230\u5FEB\u6377\u64CD\u4F5C\u5BF9\u5E94\u7684\u547D\u4EE4\uFF1A$callback"}
         }
         set names($name) 1
         set keys($normalizedKey) 1
@@ -2213,7 +2295,7 @@ proc ::OrCADQuickTools::RegisterActions {} {
         set binding [list $enabler $key $command $context]
         if {[info exists RegisteredActions($name)]} {
             if {$RegisteredActions($name) ne $binding} {
-                puts "Quick tools: changed binding for $name requires a Capture restart."
+                puts "\u5FEB\u6377\u64CD\u4F5C\u201C$label\u201D\u7684\u6309\u952E\u5DF2\u66F4\u6539\uFF0C\u91CD\u542F Capture \u540E\u751F\u6548\u3002"
             }
             continue
         }
@@ -2235,10 +2317,10 @@ proc ::OrCADQuickTools::Initialize {} {
         ::OrCADQuickTools::RegisterActions
         set shortcuts {}
         foreach item [::QuickToolsHelp::ShortcutItems] {lappend shortcuts [lindex $item 0]}
-        puts "OrCAD quick tools loaded: [join $shortcuts {, }]"
+        puts "OrCAD \u5FEB\u6377\u5DE5\u5177\u5DF2\u52A0\u8F7D\uFF1A[join $shortcuts {, }]"
     }
     ::OrCADWheel::Initialize
     if {[llength [info commands ::PartPreview::Initialize]]} {
-        if {[catch {::PartPreview::Initialize} message]} {puts "Part preview unavailable: $message"}
+        if {[catch {::PartPreview::Initialize} message]} {puts "\u5355\u51FB\u5668\u4EF6\u53C2\u6570\u9884\u89C8\u4E0D\u53EF\u7528\u3002$message"}
     }
 }

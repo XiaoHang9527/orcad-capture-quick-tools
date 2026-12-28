@@ -122,6 +122,24 @@ proc pinCommand {pin method args} {
 }
 proc net {method value} {assert {$method eq "GetNetName"} "Unexpected net API"; set ::text($value) {NET<&>}; return}
 proc tk_messageBox args {lappend ::messages $args; return ok}
+# Supply Tk only to the isolated Tcl mocks; no GUI or save operation.
+if {[package provide Tk] eq ""} {package provide Tk 8.4}
+proc tk_getSaveFile args {array set ::saveDialog $args; return ""}
+set ::designTitle "\u5BFC\u51FA\u5168\u8BBE\u8BA1\u5668\u4EF6\u7684\u5F15\u811A-\u7F51\u7EDC\u8868"
+set ::selectedTitle "\u5BFC\u51FA\u6240\u9009\u5668\u4EF6\u7684\u5F15\u811A-\u7F51\u7EDC\u8868"
+::DesignPinNetExport::ChooseFile design
+assert {$::saveDialog(-title) eq $::designTitle &&
+        [string match Design_All_Part_Pin_Net_*.xlsx $::saveDialog(-initialfile)] &&
+        $::saveDialog(-defaultextension) eq ".xlsx" &&
+        $::saveDialog(-filetypes) eq [list [list "Excel \u5DE5\u4F5C\u7C3F" .xlsx] [list "\u6240\u6709\u6587\u4EF6" *]]} "Localized save dialog or file naming changed"
+set designFilters $::saveDialog(-filetypes)
+unset ::saveDialog
+::SelectedPinNetExport::ChooseOutputFile
+assert {$::saveDialog(-title) eq $::selectedTitle && $::saveDialog(-filetypes) eq $designFilters &&
+        [string match *Selected_Pin_Net_*.xlsx $::saveDialog(-initialfile)]} "Selected export save dialog or filters changed"
+assert {[catch {::OrCADQuickTools::PinNetXlsx::InlineCell B4 [string repeat x 32768] 1} why] &&
+        [string first "\u5355\u5143\u683C B4" $why]>=0 && [string first 32767 $why]>=0} "Cell error lost its location or XLSX limit"
+puts "PASS: localized save dialogs and XLSX validation preserve file filters, default names and limit"
 rename ::DesignPinNetExport::ChooseFile ::DesignPinNetExport::NativeChooseFile
 proc ::DesignPinNetExport::ChooseFile {design} {return $::target}
 proc GetSelectedObjects {} {return {u1 u1b zero power}}
@@ -137,6 +155,8 @@ proc ::OrCADQuickTools::PinNetXlsx::WriteWorkbook {file rows args} {set ::select
 set ::eofToken ""
 ::SelectedPinNetExport::Execute
 assert {[llength $::selectedRows] == 4} "Selected export did not finish at empty iterator EOF"
+array set selectedInfo [lindex $::messages end]
+assert {$selectedInfo(-title) eq $::selectedTitle && [string first "\u5BFC\u51FA\u5B8C\u6210" $selectedInfo(-message)] >= 0} "Selected export completion dialog not localized"
 set selectedSheet [::OrCADQuickTools::PinNetXlsx::BuildSheet $::selectedRows]
 assert {[regexp -all {>U301</t>} $selectedSheet] == 2} "Selected export merged different placed units with one reference"
 set ::fault NextPin
@@ -204,10 +224,14 @@ set ::eofCode 1022
 foreach fault {NextView NextPage NextPartInst NextPin net} {
     set ::fault $fault
     assert {[catch {::DesignPinNetExport::Collect design errorStats} why]} "Read failure was hidden"
+    if {$fault eq "net"} {
+        assert {[string first "\u65E0\u6CD5\u786E\u5B9A\u5F15\u811A\u7F51\u7EDC" $why]>=0 && [string first GetNet $why]>=0 &&
+                [string first GetWire $why]>=0 && [string first 99 $why]>=0} "Network diagnosis lost Chinese summary or Capture details"
+    }
     assert {$::made==$::deleted && $::states==$::stateDeleted && $::strings==$::stringDeleted} "Failure leaked read resources"
 }
 set ::fault {}; set ::reused 1
-assert {[catch {::DesignPinNetExport::Collect design errorStats} why] && [string first hierarchical $why]>=0} "Repeated hierarchy was exported as misleading complete data"
+assert {[catch {::DesignPinNetExport::Collect design errorStats} why] && [string first "\u590D\u7528\u7684\u5C42\u6B21\u539F\u7406\u56FE" $why]>=0} "Repeated hierarchy was exported as misleading complete data"
 set ::reused 0
 set count $::made
 ::DesignPinNetExport::Run
@@ -228,9 +252,16 @@ proc ::OrCADQuickTools::PinNetXlsx::WriteZip {path entries} {
 set ::target mock-locked.xlsx
 set ::sheets {}
 ::DesignPinNetExport::Run
-assert {!$::DesignPinNetExport::Busy && [lindex [lindex $::messages end] end] eq "simulated write failure"} "Original failure hidden"
+array set failedInfo [lindex $::messages end]
+assert {!$::DesignPinNetExport::Busy && $failedInfo(-title) eq $::designTitle &&
+        [string first "\u5BFC\u51FA\u5931\u8D25" $failedInfo(-message)] == 0 &&
+        [string first "\u65E0\u6CD5\u4FDD\u5B58\u5DE5\u4F5C\u7C3F" $failedInfo(-message)] >= 0 &&
+        [string first $::target $failedInfo(-message)] >= 0 &&
+        [string first "simulated write failure" $failedInfo(-message)] >= 0} "Failure not localized or original error hidden"
 assert {[llength $::sheets]==1 && [string first {All Design Parts Pin-Net Table} [lindex $::sheets 0]]>=0} "Full export retried or lost its title"
-assert {[catch {::SelectedPinNetExport::Execute} why] && $why eq "simulated write failure"} "Selected export hid a write error"
+assert {[catch {::SelectedPinNetExport::Execute} why] &&
+        [string first "\u65E0\u6CD5\u4FDD\u5B58\u5DE5\u4F5C\u7C3F" $why] == 0 && [string first $::target $why] >= 0 &&
+        [string first "simulated write failure" $why] >= 0} "Selected export hid a write error"
 assert {[llength $::sheets]==2 && [string first {Selected Part Pin-Net Table} [lindex $::sheets 1]]>=0} "Selected export lost its title"
 rename ::OrCADQuickTools::PinNetXlsx::WriteZip {}
 rename ::OrCADQuickTools::PinNetXlsx::SavedZip ::OrCADQuickTools::PinNetXlsx::WriteZip
@@ -241,8 +272,15 @@ if {[info exists ::env(ORCAD_DESIGN_EXPORT_TEST_XLSX)]} {
     set ::fault NextPin
     ::DesignPinNetExport::Run
     assert {![file exists $::target] && !$::DesignPinNetExport::Busy} "Incomplete export wrote a workbook or leaked busy"
+    array set pinFailure [lindex $::messages end]
+    assert {[string first "\u5BFC\u51FA\u5931\u8D25" $pinFailure(-message)] >= 0 &&
+            [string first NextPin $pinFailure(-message)] >= 0 && [string first 99 $pinFailure(-message)] >= 0} "Localized error lost Capture API or status"
     set ::fault {}
     ::DesignPinNetExport::Run
     assert {[file exists $::target] && !$::DesignPinNetExport::Busy} "Full-design workbook not created"
+    array set exportInfo [lindex $::messages end]
+    assert {$exportInfo(-title) eq $::designTitle && [string first "\u5BFC\u51FA\u5B8C\u6210" $exportInfo(-message)] >= 0 &&
+            [string first "\u5F15\u811A\u6570\uFF1A8" $exportInfo(-message)] >= 0 &&
+            [string first $::target $exportInfo(-message)] >= 0} "Full-design completion dialog lost translation, count or path"
 }
 puts "PASS: all pages/schematics, visible design, natural order, NC and unconnected MARK pins, NULL 1021/1043/0, wire fallback, invalid lookup/iterator errors, duplicate refs, no-pin counts, cleanup, cancellation, repeat guard; no design writes"

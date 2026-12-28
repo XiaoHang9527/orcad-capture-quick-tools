@@ -75,7 +75,7 @@ proc ::PartPreview::Identity {} {
     set state [DboState]
     set code [catch {
         set id [$object GetId $state]
-        if {![$state OK]} {error "Cannot read selected part ID"}
+        if {![$state OK]} {error "\u65E0\u6CD5\u8BFB\u53D6\u6240\u9009\u5668\u4EF6\u7684 ID\u3002"}
     } message]
     catch {$state -delete}
     if {$code} {error $message}
@@ -83,16 +83,7 @@ proc ::PartPreview::Identity {} {
 }
 
 proc ::PartPreview::Emit {message} {
-    # Preserve other tools' diagnostics. Never clear the log or change focus.
-    puts $message
-    if {[llength [info commands DboState_WriteToSessionLog]]} {
-        set text ""
-        catch {
-            set text [DboTclHelper_sMakeCString $message]
-            DboState_WriteToSessionLog $text
-        }
-        FreeString $text
-    }
+    ::OrCADQuickTools::Log $message
 }
 
 proc ::PartPreview::Display {} {
@@ -130,7 +121,7 @@ proc ::PartPreview::Flush {} {
     set code [catch {Display} message]
     set Busy 0
     if {$code} {
-        if {$message ne $LastError} {catch {puts "Part preview: $message"}; set LastError $message}
+        if {$message ne $LastError} {catch {puts "\u5668\u4EF6\u53C2\u6570\u9884\u89C8\u5931\u8D25\u3002$message"}; set LastError $message}
     } else {set LastError ""}
 }
 
@@ -154,7 +145,7 @@ proc ::PartPreview::Toggle {} {
     if {$Pending ne ""} {after cancel $Pending; set Pending ""}
     set LastSignature ""
     if {$Preference eq ""} {
-        puts "Part preview: preference could not be saved; no writable directory."
+        puts "\u627E\u4E0D\u5230\u53EF\u5199\u76EE\u5F55\uFF0C\u65E0\u6CD5\u4FDD\u5B58\u5668\u4EF6\u53C2\u6570\u9884\u89C8\u8BBE\u7F6E\u3002"
         return
     }
     set f ""; set staging "$Preference.[pid]-[clock clicks].tmp"
@@ -167,7 +158,7 @@ proc ::PartPreview::Toggle {} {
     } message]} {
         if {$f ne ""} {catch {close $f}}
         catch {file delete $staging}
-        puts "Part preview: preference could not be saved: $message"
+        puts "\u65E0\u6CD5\u4FDD\u5B58\u5668\u4EF6\u53C2\u6570\u9884\u89C8\u8BBE\u7F6E\u3002$message"
     }
     if {$Enabled} {puts "\u5668\u4EF6\u53C2\u6570\u9884\u89C8\uFF1A\u5DF2\u5F00\u542F"} \
     else {puts "\u5668\u4EF6\u53C2\u6570\u9884\u89C8\uFF1A\u5DF2\u5173\u95ED"}

@@ -2,6 +2,7 @@
 # annotation, netlist regeneration, Excel automation or external processes.
 namespace eval ::DesignPinNetExport {
     if {![info exists Busy]} {variable Busy 0}
+    variable Title "\u5BFC\u51FA\u5168\u8BBE\u8BA1\u5668\u4EF6\u7684\u5F15\u811A-\u7F51\u7EDC\u8868"
 }
 
 proc ::DesignPinNetExport::Null {object} {expr {$object eq "" || $object eq "NULL"}}
@@ -16,7 +17,7 @@ proc ::DesignPinNetExport::Design {} {
         }
     }
     set design [GetActivePMDesign]
-    if {[Null $design]} {error "Select a design (.dsn) or open a schematic page first."}
+    if {[Null $design]} {error "\u8BF7\u5148\u9009\u62E9\u8BBE\u8BA1\u6587\u4EF6\uFF08.dsn\uFF09\u6216\u6253\u5F00\u539F\u7406\u56FE\u9875\u3002"}
     return $design
 }
 proc ::DesignPinNetExport::Enabler {args} {
@@ -41,13 +42,13 @@ proc ::DesignPinNetExport::NetName {pin} {
             } else {
                 ::QuickToolsDbo::Check $state $method
                 set name [::QuickToolsDbo::String $object GetNetName]
-                if {$name eq ""} {error "$method returned an unnamed connection"}
+                if {$name eq ""} {error "$method \u8FD4\u56DE\u7684\u8FDE\u63A5\u6CA1\u6709\u7F51\u7EDC\u540D\u3002"}
             }
         } message]
         catch {$state -delete}
         if {$code} {lappend failures $message} elseif {$name ne ""} {return $name}
     }
-    if {[llength $failures]} {error "Cannot determine pin network: [join $failures {; }]"}
+    if {[llength $failures]} {error "\u65E0\u6CD5\u786E\u5B9A\u5F15\u811A\u7F51\u7EDC\u3002\n[join $failures \n]"}
     return ""
 }
 proc ::DesignPinNetExport::PartRows {page pageName part reference} {
@@ -57,14 +58,14 @@ proc ::DesignPinNetExport::PartRows {page pageName part reference} {
         set pins [::QuickToolsDbo::Objects $part NewPinsIter NextPin delete_DboPartInstPinsIter]
         foreach pin $pins {
             set number [::QuickToolsDbo::String $pin GetPinNumber]
-            if {$number eq ""} {error "A pin has no readable number."}
+            if {$number eq ""} {error "\u65E0\u6CD5\u8BFB\u53D6\u5F15\u811A\u53F7\u3002"}
             set name [::QuickToolsDbo::String $pin GetPinName]
-            if {[catch {NetName $pin} net]} {error "pin $number: $net"}
+            if {[catch {NetName $pin} net]} {error "\u5F15\u811A $number\uFF1A$net"}
             set connection Connected
             if {$net eq ""} {set connection Unconnected}
             lappend rows [list $pageName $reference $value $number $name $net $connection [list $page $part]]
         }
-    } message]} {error "$pageName / $reference: $message"}
+    } message]} {error "$pageName / $reference\uFF1A$message"}
     return $rows
 }
 
@@ -72,10 +73,10 @@ proc ::DesignPinNetExport::Collect {design statsName} {
     upvar 1 $statsName stats
     array set stats {pages 0 parts 0 pins 0 noPins 0 skipped 0}
     if {[catch {$design DesignHasReusedSchematics} reused]} {
-        error "Cannot verify whether this design reuses hierarchical pages; export stopped to avoid missing occurrences."
+        error "\u65E0\u6CD5\u68C0\u67E5\u8BBE\u8BA1\u4E2D\u662F\u5426\u5B58\u5728\u5C42\u6B21\u590D\u7528\u3002\u4E3A\u907F\u514D\u9057\u6F0F\u5668\u4EF6\uFF0C\u5DF2\u505C\u6B62\u5BFC\u51FA\u3002\n$reused"
     }
     if {$reused} {
-        error "This design reuses hierarchical schematics. A page-instance export would omit occurrence-specific references/nets; flattened occurrence export is not supported yet. No workbook was written."
+        error "\u8BBE\u8BA1\u4E2D\u5B58\u5728\u590D\u7528\u7684\u5C42\u6B21\u539F\u7406\u56FE\u3002\u5F53\u524D\u4E0D\u652F\u6301\u6309\u5C42\u6B21\u5B9E\u4F8B\u5C55\u5E73\u5BFC\u51FA\uFF0C\u4E3A\u907F\u514D\u9057\u6F0F\u4F4D\u53F7\u6216\u7F51\u7EDC\uFF0C\u672A\u751F\u6210\u5DE5\u4F5C\u7C3F\u3002"
     }
     set pages {}
     array set schematicNames {}
@@ -99,7 +100,7 @@ proc ::DesignPinNetExport::Collect {design statsName} {
             if {[DboBaseObject_GetObjectType $part]!=$placed} {incr stats(skipped); continue}
             # Effective Reference first, matching current quick-tool behavior.
             set reference [::PageReferenceFix::GetReference $part]
-            if {$reference eq ""} {error "A part on $pageName has no readable reference; export stopped."}
+            if {$reference eq ""} {error "$pageName \u4E2D\u6709\u5668\u4EF6\u7684\u4F4D\u53F7\u65E0\u6CD5\u8BFB\u53D6\uFF0C\u5DF2\u505C\u6B62\u5BFC\u51FA\u3002"}
             lappend parts [list $reference $part]
         }
         foreach partRecord [lsort -dictionary -index 0 $parts] {
@@ -110,11 +111,12 @@ proc ::DesignPinNetExport::Collect {design statsName} {
             incr stats(pins) [llength $unitRows]
             foreach row $unitRows {lappend rows $row}
         }
-        puts "All-design pin-net export: pages=$stats(pages), placed-units=$stats(parts), pins=$stats(pins)"
+        puts "\u5168\u8BBE\u8BA1\u5F15\u811A-\u7F51\u7EDC\u8868\uFF1A\u5DF2\u8BFB\u53D6 $stats(pages) \u9875\u3001$stats(parts) \u4E2A\u5668\u4EF6\u5355\u5143\u3001$stats(pins) \u4E2A\u5F15\u811A\u3002"
     }
     return $rows
 }
 proc ::DesignPinNetExport::ChooseFile {design} {
+    variable Title
     set directory [pwd]; set base Design
     if {![catch {::QuickToolsDbo::String $design GetName} name] && $name ne ""} {
         if {[file isdirectory [file dirname $name]]} {set directory [file dirname $name]}
@@ -122,34 +124,35 @@ proc ::DesignPinNetExport::ChooseFile {design} {
     }
     set initial "${base}_All_Part_Pin_Net_[clock format [clock seconds] -format %Y%m%d_%H%M%S].xlsx"
     package require Tk
-    return [tk_getSaveFile -title "Export All Design Parts Pin-Net Table" -initialdir $directory -initialfile $initial \
-        -defaultextension .xlsx -filetypes [list [list {Excel Workbook} .xlsx] [list {All Files} *]]]
+    return [tk_getSaveFile -title $Title -initialdir $directory -initialfile $initial \
+        -defaultextension .xlsx -filetypes [list [list "Excel \u5DE5\u4F5C\u7C3F" .xlsx] [list "\u6240\u6709\u6587\u4EF6" *]]]
 }
 proc ::DesignPinNetExport::Run {args} {
     variable Busy
+    variable Title
     if {$Busy} {return}
     set Busy 1; set output ""
     set code [catch {
         set design [Design]
-        if {[Null $design]} {error "Select a design (.dsn) or open a schematic page first."}
+        if {[Null $design]} {error "\u8BF7\u5148\u9009\u62E9\u8BBE\u8BA1\u6587\u4EF6\uFF08.dsn\uFF09\u6216\u6253\u5F00\u539F\u7406\u56FE\u9875\u3002"}
         set output [ChooseFile $design]
         if {$output ne ""} {
             if {![string equal -nocase [file extension $output] .xlsx]} {append output .xlsx}
-            puts "All-design pin-net export: reading every schematic page of the current DSN; no design changes."
+            puts "\u5168\u8BBE\u8BA1\u5F15\u811A-\u7F51\u7EDC\u8868\uFF1A\u6B63\u5728\u8BFB\u53D6\u5F53\u524D\u8BBE\u8BA1\u7684\u5168\u90E8\u539F\u7406\u56FE\u9875\uFF0C\u4E0D\u4F1A\u4FEE\u6539\u8BBE\u8BA1\u3002"
             set rows [Collect $design stats]
-            if {![llength $rows]} {error "No component pins found in this design. No workbook was written."}
+            if {![llength $rows]} {error "\u5F53\u524D\u8BBE\u8BA1\u4E2D\u672A\u627E\u5230\u5668\u4EF6\u5F15\u811A\uFF0C\u672A\u751F\u6210\u5DE5\u4F5C\u7C3F\u3002"}
             ::OrCADQuickTools::PinNetXlsx::WriteWorkbook $output $rows "All Design Parts Pin-Net Table"
         }
     } message]
     set Busy 0
     if {$code} {
-        puts "All-design pin-net export FAILED: $message"
-        catch {tk_messageBox -type ok -icon error -title "All Design Pin-Net Export" -message $message}
+        puts "\u5168\u8BBE\u8BA1\u5F15\u811A-\u7F51\u7EDC\u8868\u5BFC\u51FA\u5931\u8D25\uFF1A$message"
+        catch {tk_messageBox -type ok -icon error -title $Title -message "\u5BFC\u51FA\u5931\u8D25\u3002\n\n$message"}
     } elseif {$output eq ""} {
-        puts "All-design pin-net export: cancelled."
+        puts "\u5DF2\u53D6\u6D88\u5BFC\u51FA\u5168\u8BBE\u8BA1\u5F15\u811A-\u7F51\u7EDC\u8868\u3002"
     } else {
-        puts "All-design pin-net export complete: pages=$stats(pages), placed-units=$stats(parts), pins=$stats(pins), zero-pin-units=$stats(noPins), skipped=$stats(skipped), file=$output"
-        catch {tk_messageBox -type ok -icon info -title "All Design Pin-Net Export" \
-            -message "Export complete.\n\nPages: $stats(pages)\nPlaced units: $stats(parts)\nPins: $stats(pins)\nUnits with no pins (no pin rows): $stats(noPins)\nOther objects skipped: $stats(skipped)\nFile: $output"}
+        puts "\u5168\u8BBE\u8BA1\u5F15\u811A-\u7F51\u7EDC\u8868\u5BFC\u51FA\u5B8C\u6210\uFF1A\u5171 $stats(pages) \u9875\u3001$stats(parts) \u4E2A\u5668\u4EF6\u5355\u5143\u3001$stats(pins) \u4E2A\u5F15\u811A\u3002\u65E0\u5F15\u811A\u5355\u5143 $stats(noPins) \u4E2A\uFF0C\u8DF3\u8FC7\u5176\u4ED6\u5BF9\u8C61 $stats(skipped) \u4E2A\u3002\u6587\u4EF6\uFF1A$output"
+        catch {tk_messageBox -type ok -icon info -title $Title \
+            -message "\u5BFC\u51FA\u5B8C\u6210\u3002\n\n\u9875\u6570\uFF1A$stats(pages)\n\u5668\u4EF6\u5355\u5143\uFF1A$stats(parts)\n\u5F15\u811A\u6570\uFF1A$stats(pins)\n\u65E0\u5F15\u811A\u7684\u5355\u5143\uFF08\u672A\u5199\u5165\u8868\u683C\uFF09\uFF1A$stats(noPins)\n\u8DF3\u8FC7\u7684\u5176\u4ED6\u5BF9\u8C61\uFF1A$stats(skipped)\n\n\u6587\u4EF6\uFF1A$output"}
     }
 }

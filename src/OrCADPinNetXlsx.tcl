@@ -163,7 +163,7 @@ proc ::OrCADQuickTools::PinNetXlsx::XmlEscape {pValue} {
 
 proc ::OrCADQuickTools::PinNetXlsx::InlineCell {pReference pValue pStyle} {
     if {[string length $pValue] > 32767} {
-        error "Cell $pReference exceeds the XLSX text limit of 32767 characters."
+        error "\u5355\u5143\u683C $pReference \u7684\u6587\u672C\u8D85\u8FC7 XLSX \u7684 32767 \u4E2A\u5B57\u7B26\u4E0A\u9650\u3002"
     }
     # Escape the leading underscore of literal SpreadsheetML escape sequences.
     # Numeric XML entities and SpreadsheetML escapes are separate layers.
@@ -180,7 +180,7 @@ proc ::OrCADQuickTools::PinNetXlsx::BuildSheet {pRows {pTitle {Selected Part Pin
 
     foreach lRow $pRows {
         if {[llength $lRow] < 7 || [llength $lRow] > 8} {
-            error "Each pin row requires seven columns and an optional placed-unit identity."
+            error "\u5F15\u811A\u6570\u636E\u683C\u5F0F\u9519\u8BEF\u3002\u6BCF\u884C\u9700\u8981 7 \u5217\uFF0C\u7B2C 8 \u5217\u53EF\u586B\u5199\u5668\u4EF6\u5355\u5143\u6807\u8BC6\u3002"
         }
         set lInfo [lrange $lRow 0 2]
         set lKey [list $lInfo [lindex $lRow 7]]
@@ -198,7 +198,7 @@ proc ::OrCADQuickTools::PinNetXlsx::BuildSheet {pRows {pTitle {Selected Part Pin
 
     set lPinCount [llength $pRows]
     set lLastRow [expr {$lPinCount + (3 * $lGroupCount) + 2}]
-    if {$lLastRow > 1048576} {error "The export exceeds the XLSX worksheet row limit. Export a smaller scope."}
+    if {$lLastRow > 1048576} {error "\u5BFC\u51FA\u6570\u636E\u8D85\u8FC7 XLSX \u5DE5\u4F5C\u8868\u7684 1048576 \u884C\u4E0A\u9650\uFF0C\u8BF7\u7F29\u5C0F\u5BFC\u51FA\u8303\u56F4\u3002"}
     set lExportedAt [clock format [clock seconds] -format "%Y-%m-%d %H:%M:%S"]
     set lHeaders [list "Pin Number" "Pin Name" "Net Name" "Connection"]
     set lColumns [list A B C D]
@@ -285,13 +285,13 @@ proc ::OrCADQuickTools::PinNetXlsx::BuildSheet {pRows {pTitle {Selected Part Pin
 
 proc ::OrCADQuickTools::PinNetXlsx::WriteWorkbook {pOutputFile pRows {pTitle {Selected Part Pin-Net Table}}} {
     if {[llength $pRows] == 0} {
-        error "The export contains no pin rows."
+        error "\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u5F15\u811A\u6570\u636E\u3002"
     }
     set lOutputDirectory [file dirname $pOutputFile]
     if {![file isdirectory $lOutputDirectory]} {
-        error "The output directory does not exist: $lOutputDirectory"
+        error "\u4FDD\u5B58\u76EE\u5F55\u4E0D\u5B58\u5728\uFF1A$lOutputDirectory"
     }
-    if {[file isdirectory $pOutputFile]} {error "The output path is a directory: $pOutputFile"}
+    if {[file isdirectory $pOutputFile]} {error "\u6240\u9009\u8DEF\u5F84\u662F\u6587\u4EF6\u5939\uFF0C\u8BF7\u6307\u5B9A\u6587\u4EF6\u540D\u3002\n$pOutputFile"}
 
     set lSheetXml [::OrCADQuickTools::PinNetXlsx::BuildSheet $pRows $pTitle]
     set lCreatedUtc [clock format [clock seconds] -gmt true -format "%Y-%m-%dT%H:%M:%SZ"]
@@ -325,7 +325,7 @@ proc ::OrCADQuickTools::PinNetXlsx::WriteWorkbook {pOutputFile pRows {pTitle {Se
         catch {file delete -force $lTemporaryFile}
     }
     if {$lResult != 0} {
-        error $lMessage
+        error "\u65E0\u6CD5\u4FDD\u5B58\u5DE5\u4F5C\u7C3F\u3002\u8BF7\u68C0\u67E5\u6587\u4EF6\u662F\u5426\u5DF2\u5728 Excel \u4E2D\u6253\u5F00\uFF0C\u6216\u6362\u4E00\u4E2A\u53EF\u5199\u7684\u76EE\u5F55\u518D\u8BD5\u3002\n$pOutputFile\n\n$lMessage"
     }
     return $pOutputFile
 }

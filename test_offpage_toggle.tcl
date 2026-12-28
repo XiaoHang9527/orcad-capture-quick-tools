@@ -339,7 +339,8 @@ assert [catch {::OffPageDirection::Execute}] "Unsupported must fail"
 assert [expr {$::writes==0}] "Unsupported selection mutated design"
 reset
 set ::selection {}
-assert [catch {::OffPageDirection::Execute}] "Empty selection must fail"
+assert [catch {::OffPageDirection::Execute} why] "Empty selection must fail"
+assert [expr {[string first "\u9009\u4E2D\u8DE8\u9875\u7B26\u53F7\u672C\u4F53" $why]>=0 && [string first "Alt+F5" $why]>=0}] "Missing selection guidance"
 assert [expr {$::writes==0}] "Empty selection mutated design"
 reset
 set ::data(o2,source) OFFPAGELEFT-L
@@ -374,8 +375,9 @@ set ::ignoreRotationOnce 1
 set original [::OffPageDirection::Snapshot o1]
 array set old $original
 assert [catch {::OffPageDirection::Execute} why] "Code 1 with wrong readback must fail"
-assert [expr {[string first "SetRotation not retained" $why]>=0}] "Unexpected failure: $why"
-assert [expr {[string first "RESTORE FAILED" $why]<0}] "Independent recovery failed: $why"
+assert [expr {[string first "SetRotation \u5199\u5165\u540E\u6821\u9A8C\u5931\u8D25" $why]>=0}] "Unexpected failure: $why"
+assert [expr {[string first "\u6062\u590D\u539F\u7B26\u53F7\u5931\u8D25" $why]<0}] "Independent recovery failed: $why"
+assert [expr {[string first "\u5DF2\u6062\u590D\u5904\u7406\u8FC7\u7684\u8FDE\u63A5\u7B26" $why]>=0}] "Successful recovery was not reported"
 ::OffPageDirection::Verify n$::serial $original OFFPAGELEFT-L $old(basis)
 assert [expr {$::data(n$::serial,rotation)==$old(rotation) && $::data(n$::serial,mirror)==$old(mirror) && $::data(n$::serial,location) eq $old(location)}] "Recovery did not restore exact saved geometry"
 puts "PASS: forward orientation error restores original symbol, net name and geometry without reusing Orient"
@@ -392,7 +394,7 @@ set original [::OffPageDirection::Snapshot o1]
 array set saved $original
 set ::createFails 1
 assert [catch {::OffPageDirection::Execute} why] "Creation error must not report success"
-assert [expr {[string first "RESTORE FAILED" $why]<0}] "IREF recovery failed: $why"
+assert [expr {[string first "\u6062\u590D\u539F\u7B26\u53F7\u5931\u8D25" $why]<0}] "IREF recovery failed: $why"
 ::OffPageDirection::Verify n$::serial $original OFFPAGELEFT-L $saved(basis)
 puts "PASS: display creation failure rolls back original symbol and recreates original IREF"
 withIref
@@ -405,7 +407,8 @@ assert [catch {::OffPageDirection::Execute}] "Ignored IREF value write must fail
 withIref
 set ::createFails 2
 assert [catch {::OffPageDirection::Execute} why] "Repeated creation failure must not report success"
-assert [expr {[string first "RESTORE FAILED" $why]>=0}] "Incomplete IREF recovery must be reported"
+assert [expr {[string first "\u6062\u590D\u539F\u7B26\u53F7\u5931\u8D25" $why]>=0}] "Incomplete IREF recovery must be reported"
+assert [expr {[string first "\u8BF7\u52FF\u4FDD\u5B58" $why]>=0 && [string first "\u91CD\u65B0\u6253\u5F00\u5907\u4EFD" $why]>=0 && [string first "IREF" $why]>=0}] "Recovery warning must include the backup instructions and failing property"
 puts "PASS: unreadable/lost backing value and unrecoverable display failure remain errors"
 
 # Exercise the real hotkey callback without pre-acknowledging a first-use flag.
@@ -427,12 +430,23 @@ set ::data(o1,source) CUSTOM
 assert [expr {[llength $::messages]==1 && $::writes==0 && !$::OffPageDirection::Busy}] "Hotkey failure must still show an error and release busy state"
 set errorDialog [lindex $::messages 0]
 assert [expr {[lindex $errorDialog [expr {[lsearch -exact $errorDialog -icon]+1}]] eq "error"}] "Failure dialog is not an error"
+set title [lindex $errorDialog [expr {[lsearch -exact $errorDialog -title]+1}]]
+set body [lindex $errorDialog [expr {[lsearch -exact $errorDialog -message]+1}]]
+assert [expr {$title eq "\u5207\u6362\u8DE8\u9875\u7B26\u53F7\u65B9\u5411 - Alt+F5"}] "Alt+F5 title is not localized"
+assert [expr {[string first "\u6682\u4E0D\u652F\u6301\u8DE8\u9875\u7B26\u53F7 CUSTOM" $body]>=0 && [string first "\u8BCA\u65AD\u65E5\u5FD7" $body]>=0 &&
+    [string first "OrCADOffPageToggle.log" $body]>=0}] "Localized dialog lost the symbol or diagnostics path"
+set logChannel [open $::OffPageDirection::LogFile r]
+fconfigure $logChannel -encoding utf-8
+set logText [read $logChannel]
+close $logChannel
+assert [expr {[string first "SUCCESS: changed=1" $logText]>=0 && [string first "ERROR: \u6682\u4E0D\u652F\u6301\u8DE8\u9875\u7B26\u53F7 CUSTOM" $logText]>=0 &&
+    [string first "SNAPSHOT id=" $logText]>=0}] "Technical trace or Chinese diagnostics missing from log file"
 puts "PASS: first/repeated Alt+F5 execute silently; names and geometry verified; actual error popup retained"
 reset
 set ::OffPageDirection::LogFile $::offpageTestTemp
 set ::badTarget 1
 assert [catch {::OffPageDirection::Execute} why] "Injected replacement failure must abort"
-assert [expr {[string first "RESTORE FAILED" $why] < 0 && $::data(n$::serial,source) eq "OFFPAGELEFT-L"}] "Logging failure blocked rollback"
+assert [expr {[string first "\u6062\u590D\u539F\u7B26\u53F7\u5931\u8D25" $why] < 0 && $::data(n$::serial,source) eq "OFFPAGELEFT-L"}] "Logging failure blocked rollback"
 reset
 rename Menu NativeMenu
 proc Menu args {error "redraw unavailable"}
@@ -462,7 +476,7 @@ set ::testActualFontId 11
 ::OffPageDirection::VerifyDisplayFont fontVerificationProperty savedFont IREF
 set ::testActualFontId 12
 assert [catch {::OffPageDirection::VerifyDisplayFont fontVerificationProperty savedFont IREF} why] "A mismatched font should fail verification"
-assert [expr {[string first "Display font changed for IREF" $why] == 0}] "Font error lacks the property name"
+assert [expr {[string first "IREF \u7684\u663E\u793A\u5B57\u4F53\u53D1\u751F\u53D8\u5316" $why] == 0}] "Font error lacks the property name"
 assert [expr {[::OffPageDirection::MirrorFlag true] == 1 && [::OffPageDirection::MirrorFlag off] == 0}] "Mirror flags not normalized"
 assert [catch {::OffPageDirection::MirrorFlag unavailable}] "Unknown mirror value accepted"
 puts "PASS: font ID comparison detects changes and mirror flags are normalized"

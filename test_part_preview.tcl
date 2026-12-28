@@ -150,7 +150,11 @@ set temporary [DboTclHelper_sMakeCString BAD]
 assert {$::strings==$::stringDeletes && $::states==$::stateDeletes} "Temporary pointers leaked"
 
 set ::fault 1
+proc capturePreviewError {command operation} {set ::previewError [lindex $command end]}
+trace add execution puts enter capturePreviewError
 ::PartPreview::OnCommand OnLButtonUp; update idletasks
+trace remove execution puts enter capturePreviewError
+assert {[string first "\u5668\u4EF6\u53C2\u6570\u9884\u89C8\u5931\u8D25" $::previewError] >= 0 && [string first "Test selection unavailable" $::previewError] >= 0} "Preview fault lost localization or technical detail"
 assert {!$::PartPreview::Busy && $::PartPreview::Pending eq ""} "Read failure leaked busy/timer"
 set ::fault 0
 ::PartPreview::OnCommand OnLButtonUp

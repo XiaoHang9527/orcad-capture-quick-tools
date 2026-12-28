@@ -80,6 +80,8 @@ assert {$::OrCADWheel::StateFile ne $stoppedPath} "Reopen reused a status file f
 after cancel $::OrCADWheel::CheckTimer
 ::OrCADWheel::CheckStarted 25 1
 assert {!$::OrCADWheel::Enabled && [llength $::messages] == 1} "Timeout was not reported"
+assert {[string first "\u9F20\u6807\u5BFC\u822A" [lindex $::messages 0]] >= 0 &&
+        [string first "\u8F85\u52A9\u7A0B\u5E8F\u542F\u52A8\u8D85\u65F6" [lindex $::messages 0]] >= 0} "Timeout message not localized"
 ::OrCADWheel::StopFinished 0 {}
 
 ::OrCADWheel::Enable
@@ -87,6 +89,7 @@ after cancel $::OrCADWheel::CheckTimer
 set ::files($::OrCADWheel::StateFile.status) "error: hook failed"
 ::OrCADWheel::CheckStarted 0 0
 assert {!$::OrCADWheel::Enabled} "Native startup error not handled"
+assert {[string first "error: hook failed" [join $::controllerLogs]] >= 0} "Native startup diagnostic was lost"
 ::OrCADWheel::StopFinished 0 {}
 
 ::OrCADWheel::Enable
@@ -116,7 +119,7 @@ set ::statusAge 0
 set ::files($::OrCADWheel::StateFile.status) running
 ::OrCADWheel::CheckStarted 0 0
 assert {$::OrCADWheel::Running && !$::OrCADWheel::Recovering} "Recovery did not acknowledge"
-assert {[string match {*Recovery acknowledged*} [join $::controllerLogs]]} "Missing recovery diagnostic"
+assert {[string first "\u9F20\u6807\u5BFC\u822A\u5DF2\u6062\u590D\u8FD0\u884C" [join $::controllerLogs]] >= 0} "Missing recovery diagnostic"
 set ::statusAge 0
 
 # File sharing races pause/retry; they never clear user intent or stop the helper.
@@ -130,7 +133,7 @@ set ::failWrite 0
 after cancel $::OrCADWheel::Timer
 ::OrCADWheel::Heartbeat
 assert {$::OrCADWheel::WriteFailures == 0} "Successful write did not reset failures"
-assert {[string match {*writes resumed*} [join $::controllerLogs]]} "Missing write recovery diagnostic"
+assert {[string first "\u72B6\u6001\u5199\u5165\u5DF2\u6062\u590D" [join $::controllerLogs]] >= 0} "Missing write recovery diagnostic"
 
 # Failed automatic recovery keeps preference and retries with bounded backoff.
 set ::failLaunch 1; set ::OrCADWheel::NextRecovery 0
@@ -165,10 +168,11 @@ set before [llength $::launches]
 assert {[llength $::launches] == $before && $::OrCADWheel::Timer eq ""} "Explicit off was automatically re-enabled"
 
 ::OrCADWheel::StopFinished 1 "injected stop failure"
-assert {!$::OrCADWheel::Enabled && [string match {*did not confirm shutdown*} [join $::messages]]} "Shutdown failure was reported as success"
+assert {!$::OrCADWheel::Enabled && [string first "\u672A\u80FD\u786E\u8BA4\u9F20\u6807\u5BFC\u822A\u8F85\u52A9\u7A0B\u5E8F\u5DF2\u9000\u51FA" [lindex $::messages end]] >= 0 &&
+        [string first "injected stop failure" [lindex $::messages end]] >= 0} "Shutdown failure was reported as success or lost details"
 ::OrCADWheel::StopFinished 0 {}
 set ::helperExists 0
-assert {[catch {::OrCADWheel::Enable}]} "Missing executable not rejected"
+assert {[catch {::OrCADWheel::Enable} reason] && [string first "\u627E\u4E0D\u5230 OrCADWheelZoom.exe" $reason] >= 0} "Missing executable not rejected with a Chinese explanation"
 set ::helperExists 1; set ::failLaunch 1
 assert {[catch {::OrCADWheel::Enable}]} "Launch error not propagated"
 assert {!$::OrCADWheel::Enabled} "Launch error left controller enabled"

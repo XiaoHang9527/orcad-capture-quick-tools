@@ -61,7 +61,7 @@ set ::selection {wireA wireB}
 assert {![::SignalsNavigation::Enabler]} "Ambiguous multi-selection enabled"
 ::SignalsNavigation::Run
 assert {$::SignalsNavigation::Pending eq "" && [llength $::calls]==0 && [llength $::notices]==0} "Invalid selection dispatched or opened a usage popup"
-assert {[string first {see Alt+F1} [join $::logs]] >= 0} "Invalid selection usage log missing"
+assert {[string first "\u5FEB\u6377\u952E\u8BF4\u660E\u89C1 Alt+F1" [join $::logs]] >= 0} "Invalid selection usage log missing"
 set ::selection wireA; set ::active 0
 assert {![::SignalsNavigation::Enabler]} "Non-schematic view enabled"
 set ::active 1
@@ -81,7 +81,7 @@ settle
 assert {$::calls eq {{context wireA}} && !$::SignalsNavigation::Busy} "Signals acknowledgement dispatched a duplicate native command"
 assert {$::SignalsNavigation::Pending eq ""} "Timer leaked"
 assert {[llength $::notices]==0} "First successful Signals request opened a usage popup"
-assert {[string first {pane result not verified} [join $::logs]] >= 0} "Dispatch misrepresented as pane readback"
+assert {[string first "\u672A\u6838\u5B9E\u9762\u677F\u663E\u793A\u7ED3\u679C" [join $::logs]] >= 0} "Dispatch misrepresented as pane readback"
 
 set ::selection wireB; set ::calls {}
 ::SignalsNavigation::Run
@@ -89,7 +89,7 @@ update idletasks
 settle
 assert {$::calls eq {{context wireB}}} "Subsequent network reused old wire ID or dispatched twice"
 assert {[llength $::notices]==0} "Subsequent Signals request opened a usage popup"
-assert {[string first {requested net=NET_B} [join $::logs]] >= 0} "Requested network diagnostic missing"
+assert {[string first "\u76EE\u6807\u7F51\u7EDC=NET_B" [join $::logs]] >= 0} "Requested network diagnostic missing"
 puts "PASS: Signals strict selection, deferred helper, A/B requests, menu action acknowledged without duplicate 14844 (pane not simulated)"
 
 set ::selection wireA; set ::calls {}
@@ -132,6 +132,21 @@ set ::refreshFailure 0; set ::contextResult {error: native popup missing}; set :
 update idletasks
 settle
 assert {$::calls eq {{context wireA}} && [llength $::notices]==1 && !$::SignalsNavigation::Busy} "Failed context acknowledgement dispatched Signals"
+assert {[string first "\u672A\u80FD\u786E\u8BA4" [lindex $::notices 0]]>=0 && [string first $::contextResult [lindex $::notices 0]]>=0} "Unknown native error detail was hidden"
+set ::contextResult {error: Keep pointer over the selected network wire in the current drawing}
+set ::calls {}; set ::notices {}
+::SignalsNavigation::Run
+update idletasks
+settle
+assert {[llength $::notices]==1 && [string first "\u9F20\u6807\u505C\u5728\u8BE5\u5BFC\u7EBF\u4E0A" [lindex $::notices 0]]>=0 &&
+    [string first Alt+Shift+S [lindex $::notices 0]]>=0 && [string first $::contextResult [lindex $::notices 0]]<0 &&
+    [string first $::contextResult [join $::logs]]>=0} "Signals needs a localized hint with the current binding and raw diagnostic log"
+foreach reason {{error: Capture lost foreground} {error: Signals request cancelled by Escape}
+    {error: No accessible enabled Signals menu item; new windows=0} {error: Invalid Signals request protocol}
+    {error: Ambiguous Signals items; nothing invoked} {error: Native right click failed: 0}} {
+    assert {[regexp {[\u4e00-\u9fff]} [::SignalsNavigation::ResultHint $reason]]} "Missing native error translation for $reason"
+}
+puts "PASS: translated Signals helper hints retain shortcut, diagnostic log and unknown errors"
 set ::contextResult {}; set ::calls {}; set ::notices {}
 ::SignalsNavigation::Run
 update idletasks
@@ -166,7 +181,7 @@ settle
 assert {$::calls eq {{context wireA}} && [llength $::notices]==1 && !$::SignalsNavigation::Busy && $::SignalsNavigation::Pending eq ""} "Residual menu acknowledgement retried Signals or leaked state"
 assert {[string first "Signals \u5DF2\u8C03\u7528" [lindex $::notices 0]] >= 0} "Residual menu falsely reported failed action"
 assert {[string first "Alt+Shift+S" [lindex $::notices 0]] >= 0} "Wrong residual-menu shortcut"
-assert {[string first {no action retry} [join $::logs]] >= 0} "Residual menu cleanup diagnostic missing"
+assert {[string first "\u672A\u91CD\u590D\u6267\u884C" [join $::logs]] >= 0} "Residual menu cleanup diagnostic missing"
 set ::contextResult signals-invoked
 puts "PASS: Signals invoked with residual menu is acknowledged once; cleanup warning distinct from action failure"
 

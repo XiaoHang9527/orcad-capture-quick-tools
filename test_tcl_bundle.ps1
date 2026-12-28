@@ -36,8 +36,16 @@ try {
         $runNumber++
         $env:ORCAD_BUNDLE_TEST_XLSX = Join-Path $testRoot "pins-$runNumber.xlsx"
         $driver = 'if {[catch {source [encoding convertfrom utf-8 [binary format H* ' + $testHex + ']]} err]} {puts stderr $::errorInfo; exit 1}'
+        # Standalone Tcl uses the system code page even when PowerShell reads UTF-8.
+        if ([Console]::OutputEncoding.CodePage -eq 65001) {
+            $driver = 'fconfigure stdout -encoding utf-8; fconfigure stderr -encoding utf-8; ' + $driver
+        }
         $result = $driver | & $interpreter
         if ($LASTEXITCODE -ne 0) { throw "Merged Tcl integration test failed: $interpreter" }
+        if ([Console]::OutputEncoding.CodePage -eq 65001 -and
+            -not ($result -match '^OrCAD \u5FEB\u6377\u5DE5\u5177\u5DF2\u52A0\u8F7D')) {
+            throw "Localized startup log missing or misdecoded: $interpreter"
+        }
         $result
         $hasZlib = [bool]($result -match '^Tcl .+; zlib=1$')
         $workbook = [IO.Compression.ZipFile]::OpenRead($env:ORCAD_BUNDLE_TEST_XLSX)
