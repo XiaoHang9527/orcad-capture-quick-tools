@@ -49,6 +49,11 @@ proc GetActivePage {} {return page}
 proc GetSelectedObjects {} {return $::selection}
 proc UnSelectAll {} {set ::selection {}}
 proc Menu args {}
+namespace eval ::OqtSave {}
+proc ::OqtSave::Stage {pages} {
+    lappend ::staged [list $pages $::writes]
+    if {$::rejectStage} {error "mock save registration failed"}
+}
 set ::messages {}
 proc tk_messageBox args {lappend ::messages $args; return cancel}
 proc delete_DboPageOffPageConnectorsIter args {}
@@ -72,6 +77,8 @@ proc reset {} {
     array unset ::dead
     set ::serial 0
     set ::writes 0
+    set ::staged {}
+    set ::rejectStage 0
     set ::badTarget 0
     set ::failOnce 0
     set ::propertyIterError 0
@@ -190,7 +197,6 @@ proc wire {method args} {return 7}
 proc page {method args} {
     switch $method {
         GetContainingLib {return design}
-        MarkModified {return good}
         NewOffPageConnectorsIter {
             set ::iter {}
             foreach key [lsort [array names ::data *,id]] {
@@ -358,7 +364,21 @@ reset
 set ::selection {o1 o2}
 ::OffPageDirection::Execute
 assert [expr {$::writes==2 && $::data(n1,source) eq "OFFPAGELEFT-R" && $::data(n2,source) eq "OFFPAGELEFT-L"}] "Batch toggle failed"
+assert [expr {$::staged eq {{page 2}}}] "Batch did not stage exactly once after both replacements"
 puts "PASS: preflight abort, empty selection, native NULL, silent no-op, rollback, no stale-pointer reuse"
+reset
+set ::selection {o1 o2}
+set snap1 [::OffPageDirection::Snapshot o1]
+set snap2 [::OffPageDirection::Snapshot o2]
+set ::rejectStage 1
+assert [catch {::OffPageDirection::Execute} why] "Stage failure must not report success"
+assert [expr {[string first "mock save registration failed" $why]>=0 && $::staged eq {{page 2}}}] "Lost or retried failed staging"
+assert [expr {$::writes==4}] "Save failure did not roll back both replacements"
+foreach original [list $snap1 $snap2] restored {n4 n3} {
+    array set before $original
+    ::OffPageDirection::Verify $restored $original $before(source) $before(basis)
+}
+puts "PASS: failed save registration restores the entire batch in reverse order"
 reset
 ::OffPageDirection::SetVerified o1 SetRotation GetRotation 0
 assert [expr {$::setterCalls==0}] "No-op setter was called"
@@ -457,7 +477,7 @@ rename NativeMenu Menu
 reset
 set ::data(o1,source) O-L-I
 ::OffPageDirection::Execute
-assert [expr {$::writes == 0}] "O-L-I was modified"
+assert [expr {$::writes == 0 && ![llength $::staged]}] "O-L-I was modified or staged"
 puts "PASS: failed log cannot block rollback, redraw failure preserves replacement, O-L-I is ignored"
 
 proc fontVerificationProperty {method args} {

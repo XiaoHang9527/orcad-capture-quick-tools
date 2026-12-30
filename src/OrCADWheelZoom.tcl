@@ -87,7 +87,7 @@ proc ::OrCADWheel::StopFinished {failed message} {
         Log "\u672A\u80FD\u786E\u8BA4\u9F20\u6807\u5BFC\u822A\u8F85\u52A9\u7A0B\u5E8F\u5DF2\u9000\u51FA\u3002$message"
         catch {puts "\u672A\u80FD\u786E\u8BA4\u9F20\u6807\u5BFC\u822A\u8F85\u52A9\u7A0B\u5E8F\u5DF2\u9000\u51FA\u3002$message"}
         if {!$Enabled || $StartNotify} {
-            catch {tk_messageBox -type ok -icon warning -title "\u9F20\u6807\u5BFC\u822A" \
+            catch {::QuickDialogs::Native tk_messageBox -type ok -icon warning -title "\u9F20\u6807\u5BFC\u822A" \
                 -message "\u672A\u80FD\u786E\u8BA4\u9F20\u6807\u5BFC\u822A\u8F85\u52A9\u7A0B\u5E8F\u5DF2\u9000\u51FA\u3002\n$message"}
         }
         return
@@ -132,7 +132,7 @@ proc ::OrCADWheel::Fail {message notify} {
     catch {::OrCADWheel::Disable}
     puts "\u9F20\u6807\u5BFC\u822A\u672A\u542F\u52A8\u3002$message\n\u65E5\u5FD7\uFF1A$LogFile"
     if {$notify} {
-        catch {tk_messageBox -icon error -type ok -title "\u9F20\u6807\u5BFC\u822A" \
+        catch {::QuickDialogs::Native tk_messageBox -icon error -type ok -title "\u9F20\u6807\u5BFC\u822A" \
             -message "\u9F20\u6807\u5BFC\u822A\u542F\u52A8\u5931\u8D25\u3002\n$message\n\n\u8BCA\u65AD\u65E5\u5FD7\uFF1A\n$ControllerLogFile\n$LogFile"}
     }
 }
@@ -259,7 +259,9 @@ proc ::OrCADWheel::StartHelper {notify} {
     catch {set active [expr {[IsSchematicViewActive] == 1}]}
     WriteText $StateFile "hover $active"
     WriteText "$StateFile.status" starting
-    exec [file join $Directory OrCADWheelZoom.exe] --run [pid] $StateFile &
+    if {![llength [info commands ::QuickFindKey::Start]] || ![::QuickFindKey::Start $StateFile]} {
+        exec [file join $Directory OrCADWheelZoom.exe] --run [pid] $StateFile &
+    }
     set CheckTimer [after 200 [list ::OrCADWheel::CheckStarted 0 $notify]]
 }
 
@@ -277,6 +279,7 @@ proc ::OrCADWheel::Disable {} {
     if {$Timer != ""} {after cancel $Timer; set Timer ""}
     if {$CheckTimer != ""} {after cancel $CheckTimer; set CheckTimer ""}
     if {$StateFile ne ""} {RequestStop}
+    if {[llength [info commands ::QuickFindKey::Start]]} {::QuickFindKey::Start}
 }
 
 proc ::OrCADWheel::Toggle {} {
@@ -289,7 +292,7 @@ proc ::OrCADWheel::Toggle {} {
             if {$failed} {error $preferenceError}
         } else {::OrCADWheel::Enable 1}
     } err]} {
-        tk_messageBox -icon error -type ok -title "\u9F20\u6807\u5BFC\u822A" -message "\u5207\u6362\u9F20\u6807\u5BFC\u822A\u65F6\u53D1\u751F\u9519\u8BEF\u3002\n$err"
+        ::QuickDialogs::Native tk_messageBox -icon error -type ok -title "\u9F20\u6807\u5BFC\u822A" -message "\u5207\u6362\u9F20\u6807\u5BFC\u822A\u65F6\u53D1\u751F\u9519\u8BEF\u3002\n$err"
         return
     }
     # Successful enable/disable is quiet; usage is available in Alt+F1.
@@ -298,8 +301,10 @@ proc ::OrCADWheel::Toggle {} {
 proc ::OrCADWheel::AutoStart {} {
     variable Preference
     if {[file exists $Preference]} {
-        if {[catch {set value [::OrCADWheel::ReadText $Preference]}]} {return}
-        if {$value == "0"} {return}
+        if {[catch {set value [::OrCADWheel::ReadText $Preference]}] || $value == "0"} {
+            if {[llength [info commands ::QuickFindKey::Start]]} {::QuickFindKey::Start}
+            return
+        }
     }
     if {[catch {::OrCADWheel::Enable} err]} {::OrCADWheel::Fail $err 0}
 }

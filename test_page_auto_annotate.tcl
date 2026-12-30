@@ -70,8 +70,19 @@ proc dualPackage {method args} {if {$method eq "GetSize"} {return 2}; error $met
 proc otherDualPackage {method args} {if {$method eq "GetSize"} {return 2}; error $method}
 array set ::occurrenceReferences {occ1 R20 occ2 R50}
 
+set ::ncDirty 0
+set ::ncFault ""
+set ::ncStages {}
+set ::pageMarks {}
+proc DboLibToDboDesign {lib} {if {$lib ne "lib"} {error "Wrong library"}; return design}
 proc session {method args} {if {$method eq "GetActiveDesign"} {return design}; error $method}
 proc design {method args} {
+    if {$method eq "SaveSchematic" && $args eq "schematic"} {
+        lappend ::ncStages schematic
+        if {$::ncFault eq "schematic"} {error "test: rejected schematic"}
+        return status
+    }
+    if {$method eq "IsModified"} {return [expr {$::ncDirty && $::ncFault ne "designFlag"}]}
     if {$method eq "NewViewsIter"} {set ::iterPosition(views) 0; return views}
     if {$method eq "DesignHasReusedSchematics"} {return 0}
     if {$method eq "DesignHasOccurrenceProperties"} {return $::occurrenceMode}
@@ -88,6 +99,11 @@ proc views {method args} {
     error $method
 }
 proc schematic {method args} {
+    if {$method eq "SavePage" && ($args eq "page1" || $args eq "page2")} {
+        lappend ::ncStages $args
+        if {$::ncFault eq "page"} {error "test: rejected page"}
+        return status
+    }
     if {$method eq "NewPagesIter"} {set ::iterPosition(pages) 0; return pages}
     if {$method eq "SetPageNumber"} {
         if {$::silentlyIgnoreInternalWrite && [lindex $args 0] eq "page2" &&
@@ -112,6 +128,15 @@ proc pages {method args} {
 proc page1 {method args} {return [mockPage page1 $method $args]}
 proc page2 {method args} {return [mockPage page2 $method $args]}
 proc mockPage {page method args} {
+    if {$method eq "MarkModified"} {
+        if {$::ncFault eq "pageMark"} {error "test: page mark rejected"}
+        lappend ::pageMarks $page
+        set ::ncDirty 1
+        return status
+    }
+    if {$method eq "GetOwner"} {return schematic}
+    if {$method eq "GetContainingLib"} {return lib}
+    if {$method eq "IsModified"} {return [expr {$::ncDirty && $::ncFault ne "pageFlag"}]}
     if {$method eq "GetName"} {return $::pageNames($page)}
     if {$method eq "GetPageNumber"} {return $::pageNumbers($page)}
     if {$method eq "NewTitleBlocksIter"} {set ::iterPosition(title$page) 0; return title$page}
@@ -131,6 +156,14 @@ proc mockTitleIter {page method} {
 proc blockpage1 {method args} {return [mockTitle page1 $method $args]}
 proc blockpage2 {method args} {return [mockTitle page2 $method $args]}
 proc mockTitle {page method args} {
+    if {$method eq "GetEffectivePropStringValue"} {
+        switch -exact -- [lindex $args 0 0] {
+            "Page Number" {set ::stringBuffer $::visibleNumbers($page)}
+            "Page Count" {set ::stringBuffer $::visibleCounts($page)}
+            default {error "Unexpected title property"}
+        }
+        return status
+    }
     if {$method eq "GetPageNumber"} {return $::titleNumbers($page)}
     if {$method eq "GetPageCount"} {return $::pageCounts($page)}
     if {$method eq "SetPageNumber"} {set ::titleNumbers($page) [lindex $args 0]; return status}
@@ -153,6 +186,7 @@ proc mockPartIter {page method} {
 proc part1 {method args} {return [mockPart part1 $method $args]}
 proc part2 {method args} {return [mockPart part2 $method $args]}
 proc mockPart {part method args} {
+    if {$method eq "GetOwner"} {if {$part eq "part1"} {return page1}; return page2}
     if {$method eq "GetReference"} {return $::references($part)}
     if {$method eq "GetLocation"} {return $::coordinates($part)}
     if {$method eq "GetPackage"} {return $::packageFor($part)}
@@ -169,7 +203,17 @@ proc mockPart {part method args} {
     error $method
 }
 
-source [file join [file dirname [info script]] OrCADQuickTools.tcl]
+set entry [file join [file dirname [info script]] OrCADQuickTools.tcl]
+if {[info exists ::env(ORCAD_BUNDLE_TEST_ENTRY)]} {set entry $::env(ORCAD_BUNDLE_TEST_ENTRY)}
+source $entry
+# This harness has no Tk. Feed the full preview to the established simulated
+# dialog and allow specific tests to mutate the fake design during review.
+proc ::QuickRefPlan::Confirm {summary warning rows canApply nativeSummary} {
+    set ::promptRows $rows
+    set answer [tk_messageBox -type okcancel -default cancel -message $nativeSummary]
+    if {[info exists ::duringReview]} {uplevel #0 $::duringReview}
+    return $answer
+}
 proc ::TitleBlockSync::GetObjectString {object method} {return $::pageNames($object)}
 proc ::PageReferenceFix::GetReference {part} {return $::references($part)}
 proc ::PageAutoAnnotate::ReadReferenceProperty {part} {
@@ -177,13 +221,6 @@ proc ::PageAutoAnnotate::ReadReferenceProperty {part} {
         return [list 1 $::occurrenceReferences($part)]
     }
     return [list 1 $::references($part)]
-}
-proc ::PageReferenceFix::GetCurrentPageNumber {page status} {return $::visibleNumbers($page)}
-proc ::PageAutoAnnotate::ReadTitleProperty {block name} {
-    set page [string range $block 5 end]
-    if {$name eq "Page Number"} {return [list 1 $::visibleNumbers($page)]}
-    if {$name eq "Page Count"} {return [list 1 $::visibleCounts($page)]}
-    error "Unexpected title-block property $name"
 }
 proc ::TitleBlockSync::WriteProperty {block name value} {
     if {$name eq "Reference"} {
@@ -227,6 +264,17 @@ if {[string first "\u4EC5\u91CD\u7F6E\u9875\u7801" $::lastConfirmation] < 0 || [
 if {$::references(part1) ne "R20" || $::references(part2) ne "R50"} {
     error "Page-number reset changed component references"
 }
+if {[lsort $::pageMarks] ne {page1 page2} || [lsort $::ncStages] ne {page1 page2 schematic}} {error "F10 did not register exactly two pages once"}
+set ::ncStages {}; set ::pageMarks {}
+::PageAutoAnnotate::RunPageNumbers
+if {[llength $::ncStages] || [llength $::pageMarks]} {error "Repeated F10 marked unchanged pages"}
+set ::visibleCounts(page2) 99
+set ::ncFault schematic
+::PageAutoAnnotate::RunPageNumbers
+if {$::pageMarks ne "page2" || $::visibleCounts(page2)!=99 || [string first "\u6062\u590D\u5931\u8D25\u9879\u6570\uFF1A0" $::lastDialog]<0} {error "F10 staging failure or unchanged page: $::lastDialog"}
+set ::visibleCounts(page2) 2
+set ::ncFault ""; set ::pageMarks {}; set ::ncStages {}
+puts "PASS: changed sheets only, no-op and rollback of page counts"
 if {[catch {::PageAutoAnnotate::RunAll} failure]} {error "RunAll crashed: $failure"}
 set ::checkPageFirst 0
 if {$::pageNumbers(page1)!=28 || $::pageNumbers(page2)!=28 ||
@@ -237,6 +285,8 @@ if {$::pageNumbers(page1)!=28 || $::pageNumbers(page2)!=28 ||
     $::references(part1) ne "R101" || $::references(part2) ne "R201"} {
     error "Incorrect result: pages=[array get ::pageNumbers], counts=[array get ::pageCounts], refs=[array get ::references]"
 }
+if {[lsort $::pageMarks] ne {page1 page2} || [lsort $::ncStages] ne {page1 page2 schematic}} {error "F9 registration missing"}
+set ::pageMarks {}; set ::ncStages {}
 puts "PASS: page numbers and all references are separate actions"
 
 array set ::references {part1 R20 part2 R50}
@@ -245,7 +295,30 @@ if {$::references(part1) ne "R101" || $::references(part2) ne "R50" ||
     $::visibleNumbers(page1)!=1 || $::visibleNumbers(page2)!=2} {
     error "Current-page action changed another page or its reference"
 }
+if {$::pageMarks ne "page1" || $::ncStages ne {page1 schematic}} {error "F8 touched other pages"}
+set ::ncFault pageFlag
+set ::references(part1) R17
+::PageAutoAnnotate::RunCurrent
+if {$::references(part1) ne "R17" || [string first "\u6062\u590D\u5931\u8D25\u9879\u6570\uFF1A0" $::lastDialog]<0} {error "F8 staging failure did not restore $::lastDialog"}
+set ::ncFault ""
+set ::references(part1) R101
 puts "PASS: current page leaves other pages untouched"
+set previousReceipt $::QuickRefPlan::last
+set writeCount $::referenceWrites
+::PageAutoAnnotate::RunCurrent
+if {$::referenceWrites!=$writeCount || $::QuickRefPlan::last ne $previousReceipt} {error "No-op wrote references"}
+set ::references(part1) R12
+set ::duringReview {set ::references(part1) R13}
+::PageAutoAnnotate::RunCurrent
+unset ::duringReview
+if {$::referenceWrites!=$writeCount || $::references(part1) ne "R13" || $::QuickRefPlan::last ne $previousReceipt ||
+    [string first "\u9884\u89C8\u540E" $::lastDialog]<0} {error "Stale approval: $::lastDialog"}
+set ::duringReview {set ::visibleNumbers(page1) 7}
+::PageAutoAnnotate::RunCurrent
+unset ::duringReview
+if {$::referenceWrites!=$writeCount || $::QuickRefPlan::last ne $previousReceipt} {error "Changed page number accepted"}
+set ::visibleNumbers(page1) 1
+puts "PASS: unchanged groups never written, stale reference and page approval rejected, prior receipt preserved"
 
 array set ::pageNumbers {page1 28 page2 28}
 array set ::pageCounts {page1 33 page2 33}
@@ -280,14 +353,14 @@ puts "PASS: alphabetic page names"
 array set ::pageNumbers {page1 28 page2 28}
 array set ::pageCounts {page1 33 page2 33}
 array set ::titleNumbers {page1 28 page2 28}
-array set ::visibleNumbers {page1 28 page2 28}
+array set ::visibleNumbers {page1 { 08 } page2 28}
 array set ::visibleCounts {page1 33 page2 33}
 array set ::references {part1 R20 part2 R50}
 array set ::pageNames {page1 {P01. Title} page2 {P02. Power}}
 set ::failVisibleWrite 1
 ::PageAutoAnnotate::RunPageNumbers
 if {$::pageNumbers(page1)!=28 || $::pageNumbers(page2)!=28 ||
-    $::visibleNumbers(page1)!=28 || $::visibleNumbers(page2)!=28 ||
+    $::visibleNumbers(page1) ne " 08 " || $::visibleNumbers(page2)!=28 ||
     $::references(part1) ne "R20" || $::references(part2) ne "R50"} {
     error "Rollback failed: pages=[array get ::pageNumbers], refs=[array get ::references]"
 }
@@ -298,12 +371,12 @@ if {[string first "\u91CD\u7F6E\u9875\u7801\u5931\u8D25" $::lastDialog] < 0 || [
 array set ::pageNumbers {page1 28 page2 28}
 array set ::pageCounts {page1 33 page2 33}
 array set ::titleNumbers {page1 28 page2 28}
-array set ::visibleNumbers {page1 28 page2 28}
+array set ::visibleNumbers {page1 28 page2 02}
 array set ::visibleCounts {page1 33 page2 33}
 array set ::references {part1 R20 part2 R50}
 set ::silentlyIgnoreVisibleWrite 1
 ::PageAutoAnnotate::RunPageNumbers
-if {$::visibleNumbers(page1)!=28 || $::visibleNumbers(page2)!=28 ||
+if {$::visibleNumbers(page1)!=28 || $::visibleNumbers(page2) ne "02" ||
     $::references(part1) ne "R20" || $::references(part2) ne "R50"} {
     error "Silent title-block write failure did not roll back"
 }
@@ -402,11 +475,17 @@ array set ::packageFor {part1 dualPackage part2 dualPackage}
 array set ::unit {part1 A part2 B}
 foreach original {{U1 U1} {U1A U1B}} expected {{U101 U101} {U101A U101B}} {
     array set ::references [list part1 [lindex $original 0] part2 [lindex $original 1]]
+    set ::pageMarks {}; set ::ncStages {}
     ::PageAutoAnnotate::RunCurrent
     if {[list $::references(part1) $::references(part2)] ne $expected} {
         error "Current-page reannotation of $original produced [list $::references(part1) $::references(part2)]: $::lastDialog"
     }
+    if {[lsort $::pageMarks] ne {page1 page2} || [lsort $::ncStages] ne {page1 page2 schematic}} {
+        error "F8 omitted a second sheet containing a changed unit"
+    }
+    set ::pageMarks {}; set ::ncStages {}
     ::PageAutoAnnotate::RunAll
+    if {[llength $::pageMarks] || [llength $::ncStages]} {error "No-op group was staged"}
     if {[list $::references(part1) $::references(part2)] ne $expected} {
         error "Repeating design reannotation changed a verified package reference"
     }
@@ -420,6 +499,17 @@ if {[list $::references(part1) $::references(part2) $::occurrenceReferences(occ1
     ne {U101 U101 U101A U101B}} {
     error "Occurrence suffixes were not preserved independently"
 }
+# A second unit already agrees in both layers, although a sibling's
+# instance is out of sync with its occurrence. Only page1 may be written.
+set ::references(part1) U901A
+set ::references(part2) U101B
+set ::pageMarks {}; set ::ncStages {}
+::PageAutoAnnotate::RunAll
+if {$::references(part1) ne "U101A" || $::references(part2) ne "U101B" ||
+    $::pageMarks ne "page1" || $::ncStages ne {page1 schematic}} {
+    error "Unchanged cross-page member was staged or a changed member was missed: $::lastDialog"
+}
+puts "PASS: only changed members of a cross-sheet package are staged"
 set ::occurrenceMode 0
 
 foreach spec {
@@ -490,8 +580,9 @@ set ::IterDefs_SCHEMATICS 1
 puts "PASS: project dialog re-entry and missing database API diagnostics"
 
 ::QuickToolsHelp::AddAccessoryMenus
-if {[llength $::accessoryMenus] != 15} {
-    error "Expected 13 shortcuts plus mouse navigation and part preview toggles, got [llength $::accessoryMenus]"
+if {[llength $::accessoryMenus] != [llength [::OrCADQuickTools::Defaults]]+4 || [lindex $::accessoryMenus end-3 2] ne "::QuickToolsHelp::Invoke ::QuickToolbar::Toggle" ||
+    [lindex $::accessoryMenus end-2 2] ne "::QuickToolsHelp::Invoke ::QuickKeys::Show"} {
+    error "Expected every action, shortcut settings, toolbar, mouse and preview toggles, got [llength $::accessoryMenus]"
 }
 if {[lindex [lindex $::accessoryMenus end-1] 2] ne "::QuickToolsHelp::Invoke ::OrCADQuickTools::ToggleWheelZoom"} {
     error "Missing mouse navigation toggle menu callback"
@@ -505,16 +596,12 @@ if {[lindex [lindex $::accessoryMenus end] 2] ne "::QuickToolsHelp::Invoke ::Par
 if {[string first "\u6309\u4F4F\u53F3\u952E\u62D6\u52A8" [::QuickToolsHelp::ShortcutText]] < 0} {
     error "Right-drag pan help missing"
 }
-foreach lMenuItem [lrange $::accessoryMenus 0 12] {
-    if {[lindex $lMenuItem 0] ne $::QuickToolsHelp::MenuName ||
-        [string first "Alt+" [lindex $lMenuItem 1]] < 0} {
-        error "Invalid Quick Tools menu item: $lMenuItem"
-    }
-}
-set lExpectedHotkeys {Alt+F1 Alt+F2 Alt+F3 Alt+F5 Alt+F6 Alt+Shift+F6 Alt+F7 Alt+F8 Alt+F9 Alt+F10 Alt+R Alt+S Alt+Shift+S}
+set lExpectedHotkeys {Alt+F1 Alt+F2 Alt+F3 Alt+F5 Alt+F6 Alt+Shift+F6 Alt+F7 Alt+F8 Alt+F9 Alt+F10 Alt+Shift+A Alt+R Alt+Shift+R Alt+S Alt+Shift+S Ctrl+F}
+set lastKey [expr {[llength $lExpectedHotkeys]-1}]
 set lMenuHotkeys {}
-foreach lMenuItem [lrange $::accessoryMenus 0 12] {
-    if {![regexp {((?:Ctrl\+)?Alt\+(?:Shift\+)?[A-Z][0-9]*)$} [lindex $lMenuItem 1] lHotkey]} {
+foreach lMenuItem [lrange $::accessoryMenus 0 $lastKey] {
+    if {[lindex $lMenuItem 0] ne $::QuickToolsHelp::MenuName} {error "Incorrect menu parent"}
+    if {![regexp {((?:Ctrl\+|Alt\+)+(?:Shift\+)?[A-Z][0-9]*)$} [lindex $lMenuItem 1] lHotkey]} {
         error "Missing shortcut at end of menu label: $lMenuItem"
     }
     lappend lMenuHotkeys $lHotkey
@@ -523,8 +610,8 @@ if {$lMenuHotkeys ne $lExpectedHotkeys} {
     error "Quick Tools menu order: expected $lExpectedHotkeys, got $lMenuHotkeys"
 }
 set lHelpHotkeys {}
-foreach lLine [lrange [split [::QuickToolsHelp::ShortcutText] "\n"] 0 12] {
-    if {![regexp {^((?:Ctrl\+)?Alt\+(?:Shift\+)?[A-Z][0-9]*)[ ]+} $lLine lMatch lHotkey]} {
+foreach lLine [lrange [split [::QuickToolsHelp::ShortcutText] "\n"] 0 $lastKey] {
+    if {![regexp {^((?:Ctrl\+|Alt\+)+(?:Shift\+)?[A-Z][0-9]*)[ ]+} $lLine lMatch lHotkey]} {
         error "Missing shortcut at start of help line: $lLine"
     }
     lappend lHelpHotkeys $lHotkey
@@ -664,39 +751,156 @@ puts "PASS: independent prefixes and case-insensitive reservations with Session 
 
 # Exercise the same entry points as the NC, reference and title-block actions.
 proc GetSelectedObjects {} {return part1}
-set ::partsByPage(page1) part1
+array set ::partsByPage {page1 part1 page2 part2}
+array set ::visibleNumbers {page1 010 page2 08}
+array set ::references {part1 R008 part2 R010}
+::PageAutoAnnotate::RunAll
+if {$::references(part1) ne "R1001" || $::references(part2) ne "R801"} {error "Zero-prefixed decimal sheet numbers"}
+array set ::visibleNumbers {page1 01 page2 1}
+set writes $::referenceWrites
+::PageAutoAnnotate::RunAll
+if {$::referenceWrites != $writes} {error "Duplicate 01 and 1 were not detected"}
+puts "PASS: decimal page numbers and duplicate aliases"
+
+array set ::visibleNumbers {page1 03 page2 04}
+array set ::references {part1 TP008 part2 tp0301A}
+set ::redraws 0; set ::switches {}
+proc Menu {name} {
+    if {$name eq "View::Zoom::Redraw"} {incr ::redraws} else {lappend ::switches $name}
+}
+::PageReferenceFix::Run
+if {$::redraws != 1} {error "Expected exactly one redraw for a changed reference"}
+if {$::references(part1) ne "TP302" || $::references(part2) ne "tp0301A"} {error "Selected reference collided with off-page unit"}
+set ::references(part1) TP010
+set ::packageFor(part1) dualPackage
+set writes $::referenceWrites
+::PageReferenceFix::Run
+set ::packageFor(part1) singlePackage
+set ::occurrenceMode 1
+array set ::occurrenceReferences {occ1 TP009 occ2 TP302}
+::PageReferenceFix::Run
+if {$::referenceWrites != $writes} {error "Unsafe package or occurrence write"}
+set ::occurrenceMode 0
+set ::references(part2) TP307
+puts "PASS: selected correction protects other sheets, package units and occurrence aliases"
 set ::references(part1) TP?
 ::PageReferenceFix::Run
+if {$::redraws != 1} {error "A blocked package, occurrence or invalid reference repainted the drawing"}
 if {[string first "\u90E8\u5206\u4F4D\u53F7\u672A\u80FD\u4FEE\u6B63" $::lastDialog]<0 || [string first "\u6821\u9A8C\u5931\u8D25\uFF1A1" $::lastDialog]<0} {
     error "Selected reference warning was not localized"
 }
 set ::references(part1) TP21
+set ::ncFault pageMark
+::PageReferenceFix::Run
+if {$::redraws != 2} {error "Reference rollback should repaint once"}
+if {$::references(part1) ne "TP21" || [string first "\u6062\u590D\u5931\u8D25\u9879\u6570\uFF1A0" $::lastDialog]<0} {error "R page mark failure did not restore"}
+set ::ncFault ""; set ::pageMarks {}; set ::ncStages {}
+set ::references(part1) TP21
 ::PageReferenceFix::Run
 if {$::references(part1) ne "TP301"} {error "Selected reference no longer corrected"}
+if {$::pageMarks ne "page1" || $::ncStages ne {page1 schematic}} {error "R did not register changes"}
+set ::ncStages {}; set ::pageMarks {}
+::PageReferenceFix::Run
+if {[llength $::ncStages] || [llength $::pageMarks]} {error "R registered an unchanged page"}
+if {$::redraws != 3} {error "Repeated reference fix repainted an unchanged page"}
 set ::lastDialog ""
 ::NCValuePrefix::Run
+if {$::redraws != 3} {error "An unreadable Value repainted the drawing"}
 if {[string first "\u90E8\u5206\u5668\u4EF6\u672A\u80FD\u66F4\u65B0" $::lastDialog]<0} {error "NC read failure was not localized"}
 set ::lastDialog ""
 set ::value 10K
+set ::ncStages {}; set ::ncDirty 0; set ::ncFault ""
+set ::pageMarks {}
 proc part1 {method args} {
-    if {$method eq "GetPartValue"} {set ::stringBuffer $::value; return status}
+    if {$method eq "GetOwner"} {return page1}
+    if {$method eq "IsObjLocked"} {return 0}
+    if {$method eq "IsPropertyLockedForEditing"} {return [expr {$::ncFault eq "locked"}]}
+    if {$method eq "GetPartValue" || $method eq "GetEffectivePropStringValue"} {
+        set ::stringBuffer $::value
+        if {$method eq "GetEffectivePropStringValue" && $::ncFault eq "override"} {set ::stringBuffer 2K}
+        return status
+    }
     if {$method eq "SetPartValue"} {set ::value [lindex $args 0]; return status}
+    if {$method eq "MarkModified"} {
+        if {$::ncFault eq "mark"} {error "test: mark failed after write"}
+        set ::ncDirty 1; lappend ::ncStages part; return status
+    }
     error $method
 }
 ::NCValuePrefix::Run
-if {$::value ne "NC,10K"} {error "NC literal prefix changed"}
+if {$::value ne "NC,10K" || $::ncStages ne {part page1 schematic}} {error "NC literal prefix or save staging failed"}
+set ::ncStages {}; set ::ncDirty 0
+::NCValuePrefix::Run
+if {$::value ne "NC,10K" || [llength $::ncStages] || $::ncDirty} {error "NC no-op marked the design"}
 ::NCValuePrefix::Remove
-if {$::value ne "10K" || $::lastDialog ne ""} {error "NC removal changed or successful operation showed a popup"}
+if {$::value ne "10K" || $::lastDialog ne "" || $::ncStages ne {part page1 schematic}} {error "NC removal, save staging or popup"}
 puts "PASS: NC and selected-reference actions report failures in Chinese and retain identifiers"
+foreach ::ncFault {locked override mark pageMark page schematic pageFlag designFlag} {
+    set ::lastDialog ""; set ::ncStages {}; set ::ncDirty 0
+    set ::redraws 0
+    ::NCValuePrefix::Run
+    if {$::redraws != ([lsearch -exact {locked override} $::ncFault] < 0)} {
+        error "Unexpected redraw count $::redraws on NC failure $::ncFault"
+    }
+    if {$::value ne "10K" || $::lastDialog eq ""} {error "Unsafe NC change on $::ncFault"}
+    if {[lsearch -exact {locked override} $::ncFault]>=0 && $::ncDirty} {error "Unexpected NC write on $::ncFault"}
+}
+set ::ncFault ""; set ::lastDialog ""
+puts "PASS: NC protected values, staged-save failures and missing modified flags preserve original Value"
+
+# The saved-document UI may lag the database. An edit must never leave the
+# current drawing, even if PMActivate/OPage are available and the DSN is dirty.
+set ::testOpj [file normalize [info script]]
+set ::tabRefresh 0; set ::redraws 0
+proc IsSchematicViewActive {} {return 1}
+proc IsDocModified {} {return 1}
+proc GetActiveOpjName {} {return $::testOpj}
+namespace eval ::ui {}
+proc ::ui::PMActivate path {lappend ::switches [list pm $path]}
+proc ::ui::SchematicActivate args {lappend ::switches [list activate $args]}
+proc OPage {sch name} {lappend ::switches [list $sch $name]}
+proc ::QuickParts::PageKey {page} {return [list "S 1" "P 01"]}
+proc assertQuietEdit {event} {
+    set pending {}
+    foreach id [after info] {
+        set cmd [lindex [after info $id] 0]
+        if {[string match *OqtSave::* $cmd]} {lappend pending $cmd}
+    }
+    update idletasks
+    if {[llength $pending] || [llength $::switches]} {
+        error "$event changed the active view or left a pending refresh: $::switches $pending"
+    }
+}
+foreach mode {absent working fails} {
+    if {$mode eq "working"} {proc capRefreshTabs {} {incr ::tabRefresh}}
+    if {$mode eq "fails"} {proc capRefreshTabs {} {incr ::tabRefresh; error "unavailable"}}
+    set ::tabRefresh 0; set ::redraws 0; set ::ncStages {}; set ::pageMarks {}
+    ::NCValuePrefix::Run
+    assertQuietEdit "NC add $mode"
+    if {$::value ne "NC,10K" || $::ncStages ne {part page1 schematic}} {error "NC add lost on $mode"}
+    ::NCValuePrefix::Run
+    assertQuietEdit "NC repeat $mode"
+    ::NCValuePrefix::Remove
+    assertQuietEdit "NC removal $mode"
+    if {$::value ne "10K" || $::ncStages ne {part page1 schematic part page1 schematic} ||
+        $::redraws != 2 || $::tabRefresh != ($mode eq "absent" ? 0 : 2)} {
+        error "Expected exactly one repaint per actual edit on $mode"
+    }
+}
+rename capRefreshTabs {}
+puts "PASS: NC add, no-op and remove keep the drawing active with or without a working tab API"
 
 proc ::TitleBlockSync::PromptProjectName {} {return "\u6D4B\u8BD5\u9879\u76EE"}
+array set ::props {blockpage1,Title A blockpage2,Title B blockpage1,Doc D blockpage2,Doc E}
 proc ::QuickToolsDbo::String {obj method args} {
     if {$method eq "GetName"} {return $::pageNames($obj)}
+    if {$method eq "GetEffectivePropStringValue"} {return $::props($obj,$args)}
     error "Unexpected read: $method"
 }
 set ::writes {}
 proc ::TitleBlockSync::WriteProperty {obj field value} {
     lappend ::writes [list $obj $field $value]
+    set ::props($obj,$field) $value
     return 1
 }
 set ::cancelAnnotation 1
@@ -704,8 +908,32 @@ set ::cancelAnnotation 1
 unset ::cancelAnnotation
 if {[llength $::writes] || [string first "\u66F4\u65B0\u5F53\u524D\u8BBE\u8BA1\u7684\u6240\u6709\u6807\u9898\u680F" $::lastConfirmation]<0 ||
     [string first "\u6D4B\u8BD5\u9879\u76EE" $::lastConfirmation]<0} {error "Title block confirmation failed or cancel wrote data"}
+set ::ncFault schematic
+set savedProps [lsort [array get ::props]]
+::TitleBlockSync::Run
+if {[lsort [array get ::props]] ne $savedProps || [string first "\u6062\u590D\u5931\u8D25\u9879\u6570\uFF1A0" $::lastDialog]<0} {error "F7 did not restore both properties $::lastDialog"}
+set ::ncFault ""; set ::pageMarks {}; set ::ncStages {}; set ::writes {}
 ::TitleBlockSync::Run
 if {[llength $::writes]!=4 || [lsearch -exact $::writes [list blockpage1 Doc "\u6D4B\u8BD5\u9879\u76EE"]]<0 ||
     [lsearch -exact $::writes [list blockpage2 Title $::pageNames(page2)]]<0 ||
     [string first "\u6807\u9898\u680F\u540C\u6B65\u5B8C\u6210" $::lastDialog]<0} {error "Localized sync changed Doc/Title or did not show the result"}
 puts "PASS: Chinese title-block confirmation, cancellation and completion preserve Doc and Title"
+if {[lsort $::pageMarks] ne {page1 page2} || [lsort $::ncStages] ne {page1 page2 schematic}} {error "F7 stage order"}
+set ::pageMarks {}; set ::ncStages {}; set ::writes {}
+::TitleBlockSync::Run
+if {[llength $::pageMarks] || [llength $::writes]} {error "Unchanged title blocks modified"}
+puts "PASS: title block registration, rollback and no-op"
+
+proc capRefreshTabs {} {incr ::tabRefresh}
+set ::tabRefresh 0; set ::ncStages {}; set ::pageMarks {}
+if {[::OqtSave::Stage {page1 page2 page1}] != 2} {error "Page deduplication"}
+if {[::OqtSave::Stage {}] != 0} {error "Empty registration"}
+assertQuietEdit "batch"
+if {$::tabRefresh != 1 || $::ncStages ne {page1 page2 schematic} || $::pageMarks ne {page1 page2}} {
+    error "Unexpected batch refresh or registration"
+}
+set ::ncFault schematic
+if {![catch {::OqtSave::Stage page1}]} {error "Failed stage not reported"}
+assertQuietEdit "failed stage"
+if {$::tabRefresh != 1} {error "Failed save registration requested a tab refresh"}
+puts "PASS: one optional in-place refresh per successful batch, none for empty or failed edits"

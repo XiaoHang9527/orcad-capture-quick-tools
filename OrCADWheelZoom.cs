@@ -83,7 +83,7 @@ internal static class OrCADWheelZoom
     }
 
     [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
-    [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+    [StructLayout(LayoutKind.Sequential)] internal struct RECT { public int L, T, R, B; }
     [StructLayout(LayoutKind.Sequential)] struct SCROLLINFO
     { public uint Size, Mask; public int Min, Max; public uint Page; public int Pos, TrackPos; }
     sealed class ScrollAxis
@@ -225,6 +225,12 @@ internal static class OrCADWheelZoom
     [DllImport("user32.dll", EntryPoint="GetWindowLongW")] static extern int GetWindowLong(IntPtr hwnd, int index);
     [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr hwnd, ref POINT pt);
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] static extern uint GetDoubleClickTime();
+    [DllImport("user32.dll")] static extern uint MsgWaitForMultipleObjects(uint count,
+        IntPtr handles, bool waitAll, uint ms, uint mask);
+    [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int stream);
+    [DllImport("kernel32.dll")] static extern bool PeekNamedPipe(IntPtr pipe, IntPtr buffer,
+        uint size, IntPtr read, out uint available, IntPtr left);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("kernel32.dll", EntryPoint="SetLastError")] static extern void ClearWin32Error(uint error);
     [DllImport("user32.dll", SetLastError=true)] static extern bool PostThreadMessage(uint thread, uint msg, IntPtr w, IntPtr l);
@@ -1761,6 +1767,22 @@ internal static class OrCADWheelZoom
     [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
     [DllImport("user32.dll", EntryPoint="GetMonitorInfoW")]
     static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out RECT bounds);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+
+    static bool CaptureProcessMatches()
+    {
+        if (capturePid <= 0) return false;
+        using (var target = Process.GetProcessById(capturePid))
+            return target.ProcessName.Equals("Capture", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool ClipToolbarArea(ref RECT work, RECT frame)
+    {
+        work.L = Math.Max(work.L, frame.L); work.T = Math.Max(work.T, frame.T);
+        work.R = Math.Min(work.R, frame.R); work.B = Math.Min(work.B, frame.B);
+        return work.L < work.R && work.T < work.B;
+    }
 
     static IntPtr CaptureFrame(uint preferredThread)
     {
@@ -1778,10 +1800,11 @@ internal static class OrCADWheelZoom
     // Read-only query before Tk maps the popup. Do not message the Capture UI
     // thread: it is waiting for these coordinates. Its units may differ from
     // this helper's physical pixels, especially on mixed-DPI desktops.
-    static int NavigatorArea()
+    static int PopupArea(bool toolbar)
     {
         IntPtr previous = IntPtr.Zero;
         try {
+            if (toolbar && !CaptureProcessMatches()) return 2;
             IntPtr frame = CaptureFrame(0);
             if (frame == IntPtr.Zero) return 1;
             try {
@@ -1791,6 +1814,10 @@ internal static class OrCADWheelZoom
             var info = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
             if (!GetMonitorInfo(MonitorFromWindow(frame, 2), ref info)) return 1;
             RECT r = info.Work;
+            if (toolbar) {
+                RECT bounds;
+                if (IsIconic(frame) || !GetWindowRect(frame, out bounds) || !ClipToolbarArea(ref r, bounds)) return 1;
+            }
             Console.WriteLine(System.String.Format(System.Globalization.CultureInfo.InvariantCulture,
                 "{0} {1} {2} {3}", r.L, r.T, r.R, r.B));
             return 0;
@@ -1798,44 +1825,282 @@ internal static class OrCADWheelZoom
         finally { if (previous != IntPtr.Zero) SetThreadDpiAwarenessContext(previous); }
     }
 
-    // Only own this plugin's modeless Tk window, and only within one Capture
-    // process. Windows keeps an owned popup above its owner without activation.
-    static int OwnNavigator(string handle)
+    internal enum PopupKind { Navigator, Toolbar, Finder }
+
+    internal static bool PopupTitleMatches(PopupKind kind, string title)
+    {
+        switch (kind) {
+            case PopupKind.Toolbar: return title == "OrCAD Quick Tools";
+            case PopupKind.Finder: return title == "\u6279\u91CF\u4F4D\u53F7\u5B9A\u4F4D \u00B7 OrCAD Quick Tools";
+            case PopupKind.Navigator:
+                return title != null && title.StartsWith("\u7F51\u7EDC\u5BFC\u822A  \u00B7  ", StringComparison.Ordinal);
+            default: return false;
+        }
+    }
+
+    // Verify both the original Tk handle and the actual toplevel before
+    // changing its owner. Each command accepts only its own window type.
+    static bool PopupMatches(IntPtr child, IntPtr popup, uint thread, PopupKind kind)
+    {
+        uint pid;
+        if (thread == 0 || GetWindowThreadProcessId(child, out pid) != thread || pid != capturePid ||
+            GetAncestor(child, 2) != popup || GetWindowThreadProcessId(popup, out pid) != thread ||
+            pid != capturePid || ClassOf(popup) != "TkTopLevel") return false;
+        var title = new StringBuilder(128);
+        return GetWindowText(popup, title, title.Capacity) > 0 && PopupTitleMatches(kind, title.ToString());
+    }
+
+    // Windows keeps an owned popup above its owner without activation.
+    static int OwnPopup(string handle, PopupKind kind)
     {
         const int OwnerField = -8; // GWLP_HWNDPARENT on a top-level window
         const uint Owner = 4; // GW_OWNER
-        logPath = Path.Combine(Path.GetTempPath(), "OrCADNetNavigator.log");
+        string label = kind.ToString();
+        logPath = Path.Combine(Path.GetTempPath(), kind == PopupKind.Toolbar ? "OrCADQuickToolbar.log" :
+            kind == PopupKind.Finder ? "OrCADPartFinder.log" : "OrCADNetNavigator.log");
         try {
             long value;
-            if (!long.TryParse(handle, out value) || value == 0) return 2;
-            using (var target = Process.GetProcessById(capturePid)) {
-                if (!target.ProcessName.Equals("Capture", StringComparison.OrdinalIgnoreCase)) return 2;
-            }
-            IntPtr popup = GetAncestor(new IntPtr(value), 2);
+            if (!long.TryParse(handle, out value) || value == 0 || !CaptureProcessMatches()) return 2;
+            IntPtr child = new IntPtr(value), popup = GetAncestor(child, 2);
             uint pid;
             uint thread = GetWindowThreadProcessId(popup, out pid);
-            if (pid != capturePid || ClassOf(popup) != "TkTopLevel") return 2;
-            var title = new StringBuilder(128);
-            GetWindowText(popup, title, title.Capacity);
-            if (!title.ToString().StartsWith("\u7F51\u7EDC\u5BFC\u822A  \u00B7  ", StringComparison.Ordinal)) return 2;
+            if (!PopupMatches(child, popup, thread, kind)) return 2;
             IntPtr frame = CaptureFrame(thread);
-            if (frame == IntPtr.Zero || GetWindowThreadProcessId(popup, out pid) != thread || pid != capturePid) return 1;
+            if (frame == IntPtr.Zero || !PopupMatches(child, popup, thread, kind) ||
+                GetWindowThreadProcessId(frame, out pid) == 0 || pid != capturePid || ClassOf(frame) != "OrCaptureFrame") return 1;
             IntPtr previous = GetWindow(popup, Owner);
             if (previous != IntPtr.Zero) return previous == frame ? 0 : 1;
             if (IntPtr.Size == 8) SetOwner64(popup, OwnerField, frame);
             else SetOwner32(popup, OwnerField, frame.ToInt32());
             int error = Marshal.GetLastWin32Error();
             bool attached = GetWindow(popup, Owner) == frame;
-            Log("Navigator pid=" + capturePid + " owner verified=" + attached + (attached ? "" : " error=" + error));
+            Log(label + " pid=" + capturePid + " owner verified=" + attached + (attached ? "" : " error=" + error));
             return attached ? 0 : 1;
-        } catch (Exception ex) { Log("Navigator owner: " + ex.Message); return 1; }
+        } catch (Exception ex) { Log(label + " owner: " + ex.Message); return 1; }
+    }
+
+    // The first F-down decides the whole press. Never turn a held F into a
+    // shortcut when Ctrl is pressed later or when focus changes mid-press.
+    internal sealed class FindGesture
+    {
+        bool held, claimed, pending;
+        internal bool Held { get { return held; } }
+        internal bool Route(bool down, bool owner, bool ctrlOnly, bool drawing)
+        {
+            if (!down) {
+                bool handled = claimed && owner;
+                held = claimed = false;
+                return handled;
+            }
+            if (held) return claimed && owner;
+            held = true;
+            claimed = owner && ctrlOnly && drawing;
+            if (claimed) pending = true;
+            return claimed;
+        }
+        internal bool Take()
+        {
+            bool send = pending;
+            pending = false;
+            return send;
+        }
+    }
+
+    internal static bool FindScope(bool owned, uint flags, bool captured, string name, int id, bool mdi)
+    {
+        return owned && (flags & ~1u) == 0 && !captured && mdi
+            && name == "OrRandomView" && id == 0xE900;
+    }
+
+    static bool FocusedDrawing(IntPtr frame, uint thread)
+    {
+        var gui = new GuiInfo(); gui.Size = Marshal.SizeOf(gui);
+        if (!GetGUIThreadInfo(thread, ref gui) || gui.Focus == IntPtr.Zero ||
+            gui.Active != frame || !IsWindowVisible(gui.Focus)) return false;
+        IntPtr p = GetParent(gui.Focus);
+        bool mdi = false;
+        for (int i = 0; i < 16 && p != IntPtr.Zero && p != frame; i++, p = GetParent(p)) {
+            if (ClassOf(p) == "MDIClient") { mdi = true; break; }
+        }
+        return FindScope(DrawingBelongsToForeground(frame, gui.Focus), gui.Flags,
+            gui.Capture != IntPtr.Zero, ClassOf(gui.Focus), GetDlgCtrlID(gui.Focus), mdi)
+            && GetForegroundWindow() == frame;
+    }
+
+    // Capture's own accelerator is dispatched before a timer can see Ctrl+F.
+    // Filter synchronously, with no I/O or cross-process messages in the
+    // callback. The helper's UI thread sends the notification after returning.
+    // Never reserve a desktop hotkey or retain/log any keyboard input.
+    internal sealed class FindShortcut : IDisposable
+    {
+        const int WH_KEYBOARD_LL = 13, VK_F = 0x46;
+        readonly FindGesture gesture = new FindGesture();
+        readonly HookProc filter;
+        IntPtr handle;
+        internal FindShortcut() { filter = Filter; }
+        internal bool Start()
+        {
+            if (handle != IntPtr.Zero) return true;
+            System.Runtime.CompilerServices.RuntimeHelpers.PrepareDelegate(filter);
+            handle = SetWindowsHookEx(WH_KEYBOARD_LL, filter, GetModuleHandle(null), 0);
+            if (handle == IntPtr.Zero) return false;
+            if (GetAsyncKeyState(VK_F) < 0) gesture.Route(true, false, false, false);
+            return true;
+        }
+        internal static bool ExactCtrl(bool control, bool shift, bool alt, bool leftWin, bool rightWin)
+        { return control && !shift && !alt && !leftWin && !rightWin; }
+        IntPtr Filter(int code, IntPtr message, IntPtr data)
+        {
+            try {
+                if (code == 0 && handle != IntPtr.Zero && Marshal.ReadInt32(data) == VK_F) {
+                    int msg = message.ToInt32();
+                    bool down = msg == 0x100 || msg == 0x104;
+                    if (down || msg == 0x101 || msg == 0x105) {
+                        IntPtr frame = GetForegroundWindow();
+                        uint pid;
+                        uint thread = GetWindowThreadProcessId(frame, out pid);
+                        bool owner = thread != 0 && pid == capturePid;
+                        bool chord = down && !gesture.Held && owner &&
+                            ExactCtrl(GetAsyncKeyState(0x11) < 0, GetAsyncKeyState(0x10) < 0,
+                                GetAsyncKeyState(0x12) < 0, GetAsyncKeyState(0x5B) < 0, GetAsyncKeyState(0x5C) < 0);
+                        if (gesture.Route(down, owner, chord, chord && FocusedDrawing(frame, thread)))
+                            return new IntPtr(1);
+                    }
+                }
+            } catch { /* On uncertainty, leave handling to the application. */ }
+            return CallNextHookEx(handle, code, message, data);
+        }
+        internal bool Take() { return gesture.Take(); }
+        public void Dispose()
+        {
+            if (handle != IntPtr.Zero) UnhookWindowsHookEx(handle);
+            handle = IntPtr.Zero;
+        }
+    }
+
+    internal static void SendFind()
+    {
+        long seconds = (DateTime.UtcNow.Ticks - 621355968000000000L) / TimeSpan.TicksPerSecond;
+        Console.WriteLine("find-owned " + seconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Console.Out.Flush();
+        Log("Find routed from focused schematic");
+    }
+
+    static bool FindPipeOpen(IntPtr input)
+    {
+        uint bytes;
+        return PeekNamedPipe(input, IntPtr.Zero, 0, IntPtr.Zero, out bytes, IntPtr.Zero) && bytes == 0;
+    }
+
+    // Only used when mouse navigation is disabled. The pipe closes when
+    // navigation is enabled again or Capture exits.
+    internal static void WatchFind(Process owner, Func<bool> pressed)
+    {
+        IntPtr input = GetStdHandle(-10);
+        MsgWaitForMultipleObjects(0, IntPtr.Zero, false, 1, 0);
+        // The keyboard filter needs a message pump even with mouse navigation off.
+        using (var context = new ApplicationContext())
+        using (var timer = new System.Windows.Forms.Timer()) {
+            timer.Interval = 15;
+            timer.Tick += delegate {
+                try {
+                    if (owner.HasExited || !FindPipeOpen(input)) { context.ExitThread(); return; }
+                    if (pressed()) SendFind();
+                } catch { context.ExitThread(); }
+            };
+            timer.Start();
+            Console.WriteLine("find-priority-ready"); Console.Out.Flush();
+            Application.Run(context);
+        }
+    }
+
+    static int RunFindOnly()
+    {
+        try {
+            using (var owner = Process.GetProcessById(capturePid)) {
+                if (!owner.ProcessName.Equals("Capture", StringComparison.OrdinalIgnoreCase) || owner.HasExited) return 2;
+                logPath = Path.Combine(Path.GetTempPath(), "OrCADWheelZoom-" + capturePid + ".log");
+                using (var shortcut = new FindShortcut()) {
+                    if (!shortcut.Start()) { Console.WriteLine("find-unavailable"); Console.Out.Flush(); return 1; }
+                    WatchFind(owner, shortcut.Take);
+                }
+            }
+            return 0;
+        } catch (Exception) { return 1; }
+    }
+
+    // One pick session, independent of wheel navigation. No hotkey reservation,
+    // hook, keyboard injection or persistent state. Ignore the "since last call"
+    // bit, which can refer to a keystroke outside the drawing.
+    internal static bool PickEscapePressed(int owner, uint foreground, short state)
+    {
+        return owner > 0 && foreground == owner && state < 0;
+    }
+
+    static bool PickEscapeDown()
+    {
+        IntPtr window = GetForegroundWindow();
+        uint pid;
+        if (window == IntPtr.Zero || GetWindowThreadProcessId(window, out pid) == 0 ||
+            pid != capturePid) return false;
+        return PickEscapePressed(capturePid, pid, GetAsyncKeyState(0x1B)) &&
+            window == GetForegroundWindow();
+    }
+
+    // Tcl opens the program with a duplex pipe. A closed pipe or any input
+    // ends the session. Peeking avoids leaving a worker blocked in ReadLine.
+    internal static void WatchPick(Process owner, Func<bool> escapeDown)
+    {
+        IntPtr input = GetStdHandle(-10); // STD_INPUT_HANDLE
+        // Windows Tcl waits for input-idle when launching a GUI-subsystem exe.
+        // Signal that state once without creating a window or reading messages.
+        MsgWaitForMultipleObjects(0, IntPtr.Zero, false, 1, 0);
+        bool ready = false;
+        do {
+            uint bytes;
+            if (!PeekNamedPipe(input, IntPtr.Zero, 0, IntPtr.Zero, out bytes, IntPtr.Zero) ||
+                bytes != 0) return;
+            if (!ready) {
+                Console.WriteLine("ready " + GetDoubleClickTime().ToString(System.Globalization.CultureInfo.InvariantCulture));
+                Console.Out.Flush();
+                ready = true;
+            }
+            if (escapeDown()) {
+                Console.WriteLine("escape");
+                Console.Out.Flush();
+                return;
+            }
+        } while (!owner.WaitForExit(15));
+    }
+
+    static int RunPickEscape()
+    {
+        try {
+            if (capturePid <= 0) return 2;
+            using (var owner = Process.GetProcessById(capturePid)) {
+                if (!owner.ProcessName.Equals("Capture", StringComparison.OrdinalIgnoreCase) ||
+                    owner.HasExited) return 2;
+                WatchPick(owner, PickEscapeDown);
+            }
+            return 0;
+        } catch (Exception) { return 1; }
     }
 
     [STAThread] static int Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "--bom-read") return QuickBomReader.Run(args);
+        if (args.Length > 0 && (args[0] == "--quick-upgrade" || args[0] == "--quick-worker"))
+            return QuickUpgrade.Run(args);
+        if (args.Length > 0 && (args[0] == "--quick-check" || args[0] == "--quick-download"))
+            return QuickUpdate.Run(args);
         if (args.Length < 2 || !Int32.TryParse(args[1], out capturePid)) return 2;
-        if (args[0] == "--navigator-area" && args.Length == 2) return NavigatorArea();
-        if (args[0] == "--own-navigator" && args.Length == 3) return OwnNavigator(args[2]);
+        if (args[0] == "--pick-escape" && args.Length == 2) return RunPickEscape();
+        if (args[0] == "--find-only" && args.Length == 2) return RunFindOnly();
+        if (args[0] == "--navigator-area" && args.Length == 2) return PopupArea(false);
+        if (args[0] == "--toolbar-area" && args.Length == 2) return PopupArea(true);
+        if (args[0] == "--own-navigator" && args.Length == 3) return OwnPopup(args[2], PopupKind.Navigator);
+        if (args[0] == "--own-toolbar" && args.Length == 3) return OwnPopup(args[2], PopupKind.Toolbar);
+        if (args[0] == "--own-finder" && args.Length == 3) return OwnPopup(args[2], PopupKind.Finder);
         if (args[0] == "--signals-context" && args.Length == 3) return RunSignalsContext(Path.GetFullPath(args[2]));
         if (args[0] == "--signals-server" && args.Length == 3) return RunSignalsServer(Path.GetFullPath(args[2]));
         string name = "Local\\OrCADQuickToolsWheel_" + capturePid;
@@ -1851,11 +2116,13 @@ internal static class OrCADWheelZoom
             } catch (WaitHandleCannotBeOpenedException) {} catch { return 1; }
             return 0;
         }
-        if (args[0] != "--run" || args.Length != 3) return 2;
+        bool relayFind = args.Length == 4 && args[3] == "--find";
+        if (args[0] != "--run" || (args.Length != 3 && !relayFind)) return 2;
         statePath = Path.GetFullPath(args[2]);
         logPath = Path.Combine(Path.GetTempPath(), "OrCADWheelZoom-" + capturePid + ".log");
         bool created;
         using (var mutex = new Mutex(true, name + "_single", out created))
+        using (var find = new FindShortcut())
         {
             if (!created) return 0;
             try
@@ -1873,8 +2140,14 @@ internal static class OrCADWheelZoom
                 if (hook == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
                 Log("Started " + Version + "; dpi=" + dpiMode + "; bitness=" + (IntPtr.Size * 8) + ". No keyboard injection.");
                 Status("running");
+                // Tcl can close its channels before the Capture process exits.
+                // Never wait for that process while it is waiting on our pipe.
+                IntPtr findPipe = relayFind ? GetStdHandle(-10) : IntPtr.Zero;
                 var timer = new System.Windows.Forms.Timer(); timer.Interval = 100;
                 timer.Tick += delegate {
+                    if (relayFind && !FindPipeOpen(findPipe)) {
+                        Log("Exit reason=controller-pipe-closed"); Application.ExitThread(); return;
+                    }
                     if (capture.HasExited || stop.WaitOne(0)) {
                         Log("Exit reason=" + (capture.HasExited ? "capture-exited" : "stop-requested"));
                         Application.ExitThread(); return;
@@ -1907,8 +2180,18 @@ internal static class OrCADWheelZoom
                         }
                     }
                 };
+                if (relayFind) {
+                    bool ready = find.Start();
+                    Console.WriteLine(ready ? "find-priority-ready" : "find-unavailable");
+                    Console.Out.Flush();
+                    Log(ready ? "Find priority ready" : "Find priority unavailable");
+                }
                 var panTimer = new System.Windows.Forms.Timer(); panTimer.Interval = 16;
                 panTimer.Tick += delegate {
+                    if (relayFind && find.Take()) {
+                        try { SendFind(); }
+                        catch (Exception ex) { find.Dispose(); Log("Find relay stopped: " + ex.Message); }
+                    }
                     try {
                         FlushRightClick();
                         if (pan.Mode == 1 || pan.Mode == 2) {

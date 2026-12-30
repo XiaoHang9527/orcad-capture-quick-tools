@@ -1,2 +1,7 @@
 *.tcl text eol=crlf
 *.md text eol=lf
+*.png binary
+*.zip binary
+downloads/*.sha256 text eol=lf
+downloads/latest.txt text eol=lf
+downloads/latest.sig text eol=lf

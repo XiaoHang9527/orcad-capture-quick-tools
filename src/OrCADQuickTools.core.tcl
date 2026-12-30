@@ -9,7 +9,9 @@
 # Alt+F8: reannotate the current page from left to right, top to bottom.
 # Alt+F9: reannotate all pages by position using existing page numbers.
 # Alt+F10: reset Page Number and Page Count only.
+# Alt+Shift+A: toggle accumulating unique references across selections.
 # Alt+R: move selected misplaced references into the current page range.
+# Alt+Shift+R: toggle copying references from each selection.
 # Alt+S: list connected pins and off-page connectors directly from Capture.
 # Alt+Shift+S: invoke Capture Signals via the selected wire's context menu.
 
@@ -123,6 +125,118 @@ proc ::OrCADQuickTools::Log {message} {
     }
 }
 
+# Dialog coordinates must be in the same DPI space as Capture. Query again
+# when reusing an existing dialog, since the frame may have changed screens.
+namespace eval ::QuickDialogs {}
+proc ::QuickDialogs::Area {w} {
+    if {[llength [info commands ::NetNavigator::WorkArea]]} {
+        return [::NetNavigator::WorkArea $w]
+    }
+    return [list 0 0 [winfo screenwidth $w] [winfo screenheight $w]]
+}
+proc ::QuickDialogs::Center {area width height} {
+    foreach {l t r b} $area break
+    set dx [expr {($r-$l-$width)/2}]
+    set dy [expr {($b-$t-$height)/2}]
+    # A sign without the leading plus is relative to Tk's right/bottom edge.
+    set x [expr {$l+($dx > 0 ? $dx : 0)}]
+    set y [expr {$t+($dy > 0 ? $dy : 0)}]
+    return "+$x+$y"
+}
+proc ::QuickDialogs::Place {w area} {
+    update idletasks
+    wm geometry $w [Center $area [winfo reqwidth $w] [winfo reqheight $w]]
+    if {[llength [info commands ::QuickToolbar::Trace]] && [llength [info commands ::GetActivePage]]} {
+        after 180 [list ::QuickDialogs::CheckScreen $w $area]
+    }
+}
+# Record the measured result only, not monitor coordinates or dialog text.
+proc ::QuickDialogs::CheckScreen {w area} {
+    if {![winfo exists $w] || ![winfo ismapped $w]} {return}
+    foreach {l t r b} $area break
+    set x [expr {[winfo rootx $w]+[winfo width $w]/2}]
+    set y [expr {[winfo rooty $w]+[winfo height $w]/2}]
+    ::QuickToolbar::Trace "dialog $w on target screen=[expr {$x >= $l && $x < $r && $y >= $t && $y < $b}]"
+}
+# The footer stays visible when a dialog moves onto a smaller work area.
+# Reuse the controls so an unsaved shortcut draft survives the move.
+proc ::QuickDialogs::Fit {w body area line fixed {metrics {}}} {
+    foreach {l t r b} $area break
+    set v $w.view
+    pack forget $v
+    foreach axis {x y} {
+        if {[winfo exists $w.$axis]} {pack forget $w.$axis}
+    }
+    set limit [expr {$r-$l-4*$line}]
+    if {$limit < 120} {set limit 120}
+    update idletasks
+    set width [winfo reqwidth $body]
+    set height [winfo reqheight $body]
+    if {[llength $metrics]} {foreach {width height} $metrics break}
+    set visible [expr {$limit < $width ? $limit : $width}]
+    if {[winfo exists $w.note] && [winfo class $w.note] eq "Label"} {$w.note configure -wraplength [expr {$visible-$line}]}
+    if {[winfo exists $w.intro]} {$w.intro configure -wraplength [expr {$visible-$line}]}
+    if {[winfo exists $w.bar.link]} {$w.bar.link configure -wraplength [expr {$limit-2*$line}]}
+    update idletasks
+    set available [expr {$b-$t-5*$line}]
+    foreach widget $fixed {incr available -[winfo reqheight $widget]}
+    if {$width > $limit} {
+        if {![winfo exists $w.x]} {
+            scrollbar $w.x -orient horizontal -command [list $v xview]
+            $v configure -xscrollcommand [list $w.x set]
+        }
+        pack $w.x -side bottom -fill x
+        incr available -[winfo reqheight $w.x]
+    }
+    if {$available < $line} {set available $line}
+    if {$height > $available} {
+        if {![winfo exists $w.y]} {
+            scrollbar $w.y -command [list $v yview]
+            $v configure -yscrollcommand [list $w.y set]
+        }
+        pack $w.y -side right -fill y
+    }
+    $v configure -width $visible -height [expr {$height < $available ? $height : $available}] \
+        -scrollregion [list 0 0 $width $height]
+    pack $v -fill both -expand 1
+    bind $w <MouseWheel> "$v yview scroll \[expr {%D > 0 ? -3 : 3}\] units"
+    bind $w <Prior> [list $v yview scroll -1 pages]
+    bind $w <Next> [list $v yview scroll 1 pages]
+    Place $w $area
+}
+
+# Native Windows dialogs accept a Tk parent, not a screen position. Give
+# them an invisible mapped owner on the correct monitor. Do not move the
+# shared Tk root or replace any of Capture's global tk_* commands.
+proc ::QuickDialogs::Native {command args} {
+    if {![llength [info commands ::$command]] && [llength [info commands ::QuickPalette::EnsureTk]]} {
+        ::QuickPalette::EnsureTk
+    }
+    set owner ""
+    if {[llength [info commands ::toplevel]] && [lsearch -exact $args -parent] < 0} {
+        if {[catch {
+            set area [Area .]
+            set anchor .oqtOwner[clock clicks]
+            toplevel $anchor
+            set owner $anchor
+            wm withdraw $owner
+            wm overrideredirect $owner 1
+            wm attributes $owner -alpha 0.0
+            wm geometry $owner "1x1[Center $area 1 1]"
+            wm deiconify $owner
+            update idletasks
+            set args [linsert $args 0 -parent $owner]
+        } problem]} {
+            if {$owner ne ""} {catch {destroy $owner}; set owner ""}
+            puts "\u5BF9\u8BDD\u6846\u5B9A\u4F4D\u4E0D\u53EF\u7528\uFF0C\u5C06\u7531\u7CFB\u7EDF\u5B9A\u4F4D\u3002$problem"
+        }
+    }
+    set failed [catch {uplevel #0 [linsert $args 0 ::$command]} result]
+    if {$owner ne ""} {catch {destroy $owner}}
+    if {$failed} {error $result}
+    return $result
+}
+
 proc ::QuickToolsDbo::String {object method args} {
     set pointers {}
     set status ""
@@ -175,7 +289,7 @@ proc ::QuickToolsDbo::SchematicPages {design} {
 proc ::OrCADQuickTools::ActionDefinitions {} {
     return [list \
         [list "Show OrCAD Quick Tools Shortcut Help" "Alt+F1" \
-            "\u663E\u793A\u672C\u5FEB\u6377\u952E\u5217\u8868" \
+            "\u5E2E\u52A9\u4E0E\u8BBE\u7F6E\uFF08\u67E5\u770B\u6216\u4FEE\u6539\u5FEB\u6377\u952E\uFF09" \
             "::QuickToolsHelp::Enabler" "::QuickToolsHelp::Show" "Schematic"] \
         [list "Add NC Prefix To Selected Part Values" "Alt+F2" \
             "\u7ED9\u6240\u9009\u5668\u4EF6 Value \u524D\u6DFB\u52A0 NC," \
@@ -204,12 +318,18 @@ proc ::OrCADQuickTools::ActionDefinitions {} {
         [list "Reset All Page Numbers" "Alt+F10" \
             "\u4EC5\u91CD\u7F6E\u9875\u7801\u548C\u603B\u9875\u6570" \
             "::PageAutoAnnotate::Enabler" "::PageAutoAnnotate::RunPageNumbers" "Schematic"] \
+        [list "Accumulate Selected References Across Pages" "Alt+Shift+A" \
+            "\u6846\u9009\u590D\u5236\u4F4D\u53F7\uFF08\u8DE8\u9875\u7D2F\u52A0\u5F00\u5173\uFF09" \
+            "::QuickToolsHelp::Enabler" "::ReferenceCopy::ToggleAdd" "Schematic"] \
         [list "Fix Selected Part References To Current Page" "Alt+R" \
             "\u4FEE\u6B63\u6240\u9009\u65B0\u589E\u5668\u4EF6\u4F4D\u53F7\u5230\u5F53\u524D\u9875\u53F7\u6BB5" \
             "::PageReferenceFix::Enabler" "::PageReferenceFix::Run" "Schematic"] \
+        [list "Copy Selected References On Box Selection" "Alt+Shift+R" \
+            "\u6846\u9009\u590D\u5236\u4F4D\u53F7\uFF08\u8986\u76D6\u6A21\u5F0F\u5F00\u5173\uFF09" \
+            "::QuickToolsHelp::Enabler" "::ReferenceCopy::ToggleReplace" "Schematic"] \
         [list "Navigate Schematic Net Connections" "Alt+S" \
             "\u72EC\u7ACB\u7F51\u7EDC\u5BFC\u822A\uFF08\u5F15\u811A\u548C\u8DE8\u9875\u8FDE\u63A5\u7B26\uFF09" \
-            "::SignalsNavigation::Enabler" "::NetNavigator::Run" "Schematic"] \
+            "::NetNavigator::Enabler" "::NetNavigator::Run" "Schematic"] \
         [list "Open Native Wire Signals Menu" "Alt+Shift+S" \
             "\u8C03\u7528\u53F3\u952E\u83DC\u5355 Signals\uFF08\u9F20\u6807\u505C\u5728\u6240\u9009\u5BFC\u7EBF\u4E0A\uFF09" \
             "::SignalsNavigation::Enabler" "::SignalsNavigation::Run" "Schematic"]]
@@ -247,14 +367,11 @@ proc ::SignalsNavigation::Log {message} {
 }
 
 proc ::SignalsNavigation::Shortcut {} {
-    foreach item [::QuickToolsHelp::ShortcutItems] {
-        if {[lindex $item 2] eq "::SignalsNavigation::Run"} {return [lindex $item 0]}
-    }
-    return "Signals"
+    return [::QuickToolsHelp::Binding ::SignalsNavigation::Run]
 }
 
 proc ::SignalsNavigation::Notice {message} {
-    catch {tk_messageBox -type ok -icon warning -title "\u539F\u751F\u7F51\u7EDC\u5BFC\u822A Signals - [Shortcut]" -message $message}
+    catch {::QuickDialogs::Native tk_messageBox -type ok -icon warning -title "\u539F\u751F\u7F51\u7EDC\u5BFC\u822A Signals - [Shortcut]" -message $message}
 }
 
 proc ::SignalsNavigation::SelectedWire {} {
@@ -298,6 +415,7 @@ proc ::SignalsNavigation::StillSelected {snapshot} {
 }
 
 proc ::SignalsNavigation::Run {args} {
+    ::OrCADQuickTools::EndToolPick
     variable Pending
     variable Busy
     if {$Busy} {Log "\u6B63\u5728\u5904\u7406\u4E0A\u4E00\u6B21\u8BF7\u6C42\uFF0C\u672C\u6B21\u91CD\u590D\u64CD\u4F5C\u5DF2\u5FFD\u7565\u3002"; return}
@@ -305,7 +423,7 @@ proc ::SignalsNavigation::Run {args} {
     if {[catch {SelectedWire} message]} {
         Log "\u672A\u6267\u884C\u5BFC\u822A\u3002$message"
         # Usage belongs in Alt+F1, not in a modal dialog on first use.
-        Log "\u8BF7\u5355\u51FB\u9009\u4E2D\u4E00\u6839\u5BFC\u7EBF\uFF0C\u5C06\u9F20\u6807\u505C\u5728\u5BFC\u7EBF\u4E0A\uFF0C\u518D\u6309 [Shortcut]\u3002\u5FEB\u6377\u952E\u8BF4\u660E\u89C1 Alt+F1\u3002"
+        Log "\u8BF7\u5355\u51FB\u9009\u4E2D\u4E00\u6839\u5BFC\u7EBF\uFF0C\u5C06\u9F20\u6807\u505C\u5728\u5BFC\u7EBF\u4E0A\uFF0C\u518D\u6309 [Shortcut]\u3002\u5FEB\u6377\u952E\u8BF4\u660E\u89C1 [::QuickToolsHelp::Binding ::QuickToolsHelp::Show]\u3002"
         return
     }
     if {[catch {set snapshot [Snapshot]} message]} {
@@ -454,10 +572,12 @@ proc ::SignalsNavigation::PollContext {snapshot resultFile attempt} {
 }
 
 proc ::OrCADQuickTools::ToggleOffPage {} {
+    ::OrCADQuickTools::EndToolPick
     if {[catch {
         ::OffPageDirection::Run
     } message]} {
-        tk_messageBox -type ok -icon error -title "\u5207\u6362\u8DE8\u9875\u7B26\u53F7\u65B9\u5411 - Alt+F5" -message "\u5207\u6362\u8DE8\u9875\u7B26\u53F7\u65B9\u5411\u5931\u8D25\u3002\n$message"
+        ::OrCADQuickTools::FailedPick
+        ::QuickDialogs::Native tk_messageBox -type ok -icon error -title "\u5207\u6362\u8DE8\u9875\u7B26\u53F7\u65B9\u5411 - [::QuickToolsHelp::Binding ::OrCADQuickTools::ToggleOffPage]" -message "\u5207\u6362\u8DE8\u9875\u7B26\u53F7\u65B9\u5411\u5931\u8D25\u3002\n$message"
     }
 }
 
@@ -465,7 +585,7 @@ proc ::OrCADQuickTools::ToggleWheelZoom {} {
     if {[catch {
         ::OrCADWheel::Toggle
     } message]} {
-        tk_messageBox -type ok -icon error -title "\u9F20\u6807\u5BFC\u822A" -message "\u65E0\u6CD5\u5207\u6362\u9F20\u6807\u5BFC\u822A\u3002\n$message"
+        ::QuickDialogs::Native tk_messageBox -type ok -icon error -title "\u9F20\u6807\u5BFC\u822A" -message "\u65E0\u6CD5\u5207\u6362\u9F20\u6807\u5BFC\u822A\u3002\n$message"
     }
 }
 
@@ -473,7 +593,10 @@ proc ::OrCADQuickTools::IsPlacedPart {pObject} {
     if {[catch {set lObjectType [DboBaseObject_GetObjectType $pObject]}]} {
         return 0
     }
-    # Capture 16.6: 13 is DboBaseObject_PLACED_INSTANCE.
+    if {[info exists ::DboBaseObject_PLACED_INSTANCE]} {
+        return [expr {$lObjectType == $::DboBaseObject_PLACED_INSTANCE}]
+    }
+    # Older 16.6 installations may not expose the enum.
     return [expr {$lObjectType == 13}]
 }
 
@@ -487,6 +610,60 @@ proc ::OrCADQuickTools::HasSelectedPart {} {
         }
     }
     return 0
+}
+
+# Database save registration is separate from writing a DSN. Only register
+# pages touched by this edit. Capture owns the eventual Save or Discard.
+namespace eval ::OqtSave {}
+
+proc ::OqtSave::CheckStatus {state stage} {
+    set failed [catch {::QuickToolsDbo::Check $state $stage} detail]
+    catch {$state -delete}
+    if {$failed} {error $detail}
+}
+
+proc ::OqtSave::Stage {pages} {
+    array set seen {}
+    array set owners {}
+    set targets {}
+    foreach page $pages {
+        if {[info exists seen($page)]} {continue}
+        if {[::QuickToolsDbo::Null $page]} {error "\u65E0\u6CD5\u8BC6\u522B\u5F85\u4FDD\u5B58\u7684\u9875\u9762\u3002"}
+        set schematic [$page GetOwner]
+        set design [$page GetContainingLib]
+        if {![::QuickToolsDbo::Null $design] && [llength [info commands ::DboLibToDboDesign]]} {
+            set design [DboLibToDboDesign $design]
+        }
+        if {[::QuickToolsDbo::Null $schematic] || [::QuickToolsDbo::Null $design]} {
+            error "\u65E0\u6CD5\u8BC6\u522B\u9875\u9762\u6240\u5C5E\u7684\u539F\u7406\u56FE\u548C\u8BBE\u8BA1\u3002"
+        }
+        set seen($page) $schematic
+        set owners($schematic) $design
+        lappend targets $page
+    }
+    foreach page $targets {
+        CheckStatus [$page MarkModified] "\u6807\u8BB0\u9875\u9762\u5DF2\u4FEE\u6539"
+        CheckStatus [$seen($page) SavePage $page] "\u767B\u8BB0\u5F85\u4FDD\u5B58\u9875\u9762"
+    }
+    foreach schematic [array names owners] {
+        set design $owners($schematic)
+        CheckStatus [$design SaveSchematic $schematic] "\u767B\u8BB0\u5F85\u4FDD\u5B58\u539F\u7406\u56FE"
+        if {![::QuickToolsDbo::Read $design IsModified]} {error "\u8BBE\u8BA1\u672A\u6807\u8BB0\u4E3A\u5F85\u4FDD\u5B58\u3002"}
+    }
+    foreach page $targets {
+        if {![::QuickToolsDbo::Read $page IsModified]} {error "\u9875\u9762\u672A\u6807\u8BB0\u4E3A\u5F85\u4FDD\u5B58\u3002"}
+    }
+    # Keep the drawing active. Never visit the project manager or reopen a
+    # sheet to force an asterisk: it changes the view and races the next edit.
+    # The tab refresh is optional (absent in 16.6), not part of persistence.
+    if {[llength $targets] && [llength [info commands ::capRefreshTabs]]} {
+        catch {::capRefreshTabs}
+    }
+    return [llength $targets]
+}
+
+proc ::OqtSave::Hint {count} {
+    return "\u5DF2\u4FEE\u6539 $count \u9875\u3002\u8BF7\u5728\u9879\u76EE\u7BA1\u7406\u5668\u4E2D\u9009\u4E2D .DSN\uFF0C\u6309 Ctrl+S \u4FDD\u5B58\u6574\u4E2A\u8BBE\u8BA1\u3002"
 }
 
 # -----------------------------------------------------------------------------
@@ -505,10 +682,57 @@ proc ::NCValuePrefix::Run {} {::NCValuePrefix::Update 1}
 
 proc ::NCValuePrefix::Remove {} {::NCValuePrefix::Update 0}
 
+# Never create a user property over an existing Value override.
+proc ::NCValuePrefix::Value {part} {
+    set value [::QuickToolsDbo::String $part GetPartValue]
+    if {[::QuickToolsDbo::String $part GetEffectivePropStringValue Value] ne $value} {
+        error "\u5668\u4EF6\u7684\u5B9E\u9645 Value \u4E0E\u5B9E\u4F8B\u503C\u4E0D\u4E00\u81F4\uFF0C\u8BF7\u68C0\u67E5\u5C5E\u6027\u8986\u76D6\u3002"
+    }
+    return $value
+}
+
+proc ::NCValuePrefix::CheckTarget {part page} {
+    if {[::QuickToolsDbo::Null $page] || [$part GetOwner] ne $page || [GetActivePage] ne $page} {
+        error "\u6240\u9009\u5668\u4EF6\u4E0D\u5C5E\u4E8E\u5F53\u524D\u9875\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9\u3002"
+    }
+    set name [DboTclHelper_sMakeCString Value]
+    set failed [catch {expr {[$part IsObjLocked] || [$part IsPropertyLockedForEditing $name]}} locked]
+    ::QuickToolsDbo::FreeStrings [list $name]
+    if {$failed} {error $locked}
+    if {$locked} {error "\u5668\u4EF6\u6216 Value \u5C5E\u6027\u5DF2\u9501\u5B9A\u3002"}
+}
+
+proc ::NCValuePrefix::Stage {page changes} {
+    ::OqtSave::Stage [list $page]
+    foreach change $changes {
+        foreach {part old expected} $change break
+        if {[Value $part] ne $expected} {error "\u767B\u8BB0\u5F85\u4FDD\u5B58\u540E\uFF0C\u5668\u4EF6 Value \u56DE\u8BFB\u4E0D\u4E00\u81F4\u3002"}
+    }
+}
+
+proc ::NCValuePrefix::Restore {changes} {
+    set failures 0
+    foreach change $changes {
+        foreach {part old} $change break
+        if {[catch {
+            if {[::QuickToolsDbo::String $part GetPartValue] ne $old} {
+                ::QuickToolsDbo::WriteStrings $part SetPartValue 0 $old
+            }
+            if {[Value $part] ne $old} {error "\u6062\u590D\u540E Value \u56DE\u8BFB\u4E0D\u4E00\u81F4\u3002"}
+        } detail]} {
+            incr failures
+            puts "\u6062\u590D\u539F\u5668\u4EF6\u503C\u5931\u8D25\u3002$detail"
+        }
+    }
+    return $failures
+}
+
 proc ::NCValuePrefix::Update {pAdd} {
+    ::OrCADQuickTools::EndToolPick
     variable Prefix
     if {[catch {GetSelectedObjects} lSelectedObjects]} {
         puts "\u4FEE\u6539 NC \u524D\u7F00\u65F6\u65E0\u6CD5\u8BFB\u53D6\u6240\u9009\u5BF9\u8C61\u3002$lSelectedObjects"
+        ::OrCADQuickTools::FailedPick
         return
     }
 
@@ -516,13 +740,18 @@ proc ::NCValuePrefix::Update {pAdd} {
     set lUnchanged 0
     set lSkipped 0
     set lFailed 0
+    set changes {}
+    set restoreFailures 0
+    set repaint 0
+    set page ""
     set lPrefixLength [string length $Prefix]
     foreach lObject $lSelectedObjects {
         if {![::OrCADQuickTools::IsPlacedPart $lObject]} {
             incr lSkipped
             continue
         }
-        if {[catch {::QuickToolsDbo::String $lObject GetPartValue} lOldValue]} {
+        if {[catch {Value $lObject} lOldValue]} {
+            puts "\u8BFB\u53D6\u5668\u4EF6 Value \u5931\u8D25\u3002$lOldValue"
             incr lFailed
             continue
         }
@@ -536,22 +765,46 @@ proc ::NCValuePrefix::Update {pAdd} {
         } else {
             set lNewValue [string range $lOldValue $lPrefixLength end]
         }
+        set attempted 0
         if {[catch {
+            if {$page eq ""} {set page [GetActivePage]}
+            CheckTarget $lObject $page
+            set change [list $lObject $lOldValue $lNewValue]
+            set attempted 1
+            set repaint 1
             ::QuickToolsDbo::WriteStrings $lObject SetPartValue 0 $lNewValue
-            if {[::QuickToolsDbo::String $lObject GetPartValue] ne $lNewValue} {error "\u5668\u4EF6\u503C\uFF08Value\uFF09\u7684\u56DE\u8BFB\u7ED3\u679C\u4E0E\u5199\u5165\u503C\u4E0D\u4E00\u81F4\u3002"}
+            if {[Value $lObject] ne $lNewValue} {error "\u5668\u4EF6\u503C\uFF08Value\uFF09\u7684\u56DE\u8BFB\u7ED3\u679C\u4E0E\u5199\u5165\u503C\u4E0D\u4E00\u81F4\u3002"}
+            ::OqtSave::CheckStatus [$lObject MarkModified] "\u6807\u8BB0\u5668\u4EF6\u5DF2\u4FEE\u6539"
         } lError]} {
+            if {$attempted} {incr restoreFailures [Restore [list $change]]}
             incr lFailed
             puts "\u4FEE\u6539 NC \u524D\u7F00\u5931\u8D25\u3002$lError"
         } else {
-            incr lUpdated
+            lappend changes $change
         }
     }
 
-    catch {Menu "View::Zoom::Redraw"}
+    if {[llength $changes]} {
+        if {[catch {Stage $page $changes} detail]} {
+            incr lFailed [llength $changes]
+            incr restoreFailures [Restore $changes]
+            puts "\u4FEE\u6539 NC \u524D\u7F00\u672A\u80FD\u767B\u8BB0\u4E3A\u5F85\u4FDD\u5B58\u3002$detail"
+        } else {
+            set lUpdated [llength $changes]
+            puts "NC \u4FEE\u6539\u5DF2\u767B\u8BB0\uFF0C\u6309 Ctrl+S \u4FDD\u5B58\u5F53\u524D\u9875\u3002"
+        }
+    }
+    if {$repaint} {catch {Menu "View::Zoom::Redraw"}}
     puts "NC \u524D\u7F00\uFF1A\u5DF2\u66F4\u65B0 $lUpdated \u4E2A\uFF0C\u539F\u503C\u7B26\u5408\u8981\u6C42 $lUnchanged \u4E2A\uFF0C\u8DF3\u8FC7\u975E\u5668\u4EF6\u5BF9\u8C61 $lSkipped \u4E2A\uFF0C\u5931\u8D25 $lFailed \u4E2A\u3002"
     if {$lFailed > 0} {
-        catch {tk_messageBox -type ok -icon warning -title "\u4FEE\u6539\u5668\u4EF6\u503C\u7684 NC \u524D\u7F00" \
-            -message "\u90E8\u5206\u5668\u4EF6\u672A\u80FD\u66F4\u65B0\u6216\u901A\u8FC7\u6821\u9A8C\u3002\n\n\u5DF2\u66F4\u65B0\uFF1A$lUpdated\n\u539F\u503C\u7B26\u5408\u8981\u6C42\uFF1A$lUnchanged\n\u8DF3\u8FC7\u7684\u975E\u5668\u4EF6\u5BF9\u8C61\uFF1A$lSkipped\n\u66F4\u65B0\u6216\u6821\u9A8C\u5931\u8D25\uFF1A$lFailed"}
+        ::OrCADQuickTools::FailedPick
+        set warning ""
+        if {$restoreFailures} {
+            set warning "\n\n\u8B66\u544A\uFF1A\u6709 $restoreFailures \u4E2A\u5668\u4EF6\u672A\u80FD\u786E\u8BA4\u6062\u590D\uFF0C\u8BF7\u5728\u4FDD\u5B58\u524D\u68C0\u67E5\u3002"
+            puts $warning
+        }
+        catch {::QuickDialogs::Native tk_messageBox -type ok -icon warning -title "\u4FEE\u6539\u5668\u4EF6\u503C\u7684 NC \u524D\u7F00" \
+            -message "\u90E8\u5206\u5668\u4EF6\u672A\u80FD\u66F4\u65B0\u6216\u901A\u8FC7\u6821\u9A8C\u3002\n\n\u5DF2\u66F4\u65B0\uFF1A$lUpdated\n\u539F\u503C\u7B26\u5408\u8981\u6C42\uFF1A$lUnchanged\n\u8DF3\u8FC7\u7684\u975E\u5668\u4EF6\u5BF9\u8C61\uFF1A$lSkipped\n\u66F4\u65B0\u6216\u6821\u9A8C\u5931\u8D25\uFF1A$lFailed$warning"}
     }
 }
 
@@ -567,15 +820,24 @@ proc ::PageReferenceFix::Enabler {} {
     return [::OrCADQuickTools::HasSelectedPart]
 }
 
+# Tcl 8.4/8.6 treat zero-prefixed integers as octal in expressions.
+proc ::PageReferenceFix::Decimal {text} {
+    set text [string trim $text]
+    if {![regexp {^[0-9]+$} $text]} {return ""}
+    set digits [string trimleft $text 0]
+    if {$digits eq ""} {return 0}
+    return $digits
+}
+
 proc ::PageReferenceFix::SplitReference {pReference pPrefixName pNumberName} {
     upvar 1 $pPrefixName lPrefix
     upvar 1 $pNumberName lNumber
 
     set lPrefix ""
     set lNumber ""
-    if {[regexp {^([^0-9]+)([0-9]+)$} $pReference lWhole lFoundPrefix lFoundNumber]} {
+    if {[regexp {^([^0-9?]+)([0-9]+)$} $pReference lWhole lFoundPrefix lFoundNumber]} {
         set lPrefix $lFoundPrefix
-        set lNumber [expr {int($lFoundNumber)}]
+        set lNumber [Decimal $lFoundNumber]
         return 1
     }
     return 0
@@ -592,9 +854,9 @@ proc ::PageReferenceFix::GetReference {pPart} {
 
 proc ::PageReferenceFix::GetCurrentPageNumber {pPage pStatus} {
     foreach lTitleBlock [::QuickToolsDbo::Objects $pPage NewTitleBlocksIter NextTitleBlock delete_DboPageTitleBlocksIter] {
-        if {![catch {::QuickToolsDbo::String $lTitleBlock GetEffectivePropStringValue "Page Number"} lCandidate] &&
-            [string is integer -strict $lCandidate] && $lCandidate > 0} {
-            return $lCandidate
+        if {![catch {::QuickToolsDbo::String $lTitleBlock GetEffectivePropStringValue "Page Number"} lCandidate]} {
+            set number [Decimal $lCandidate]
+            if {$number ne "" && $number > 0} {return $number}
         }
     }
 
@@ -604,38 +866,66 @@ proc ::PageReferenceFix::GetCurrentPageNumber {pPage pStatus} {
         set lPageNumber [$pPage GetPageNumber $pStatus]
         ::QuickToolsDbo::Check $pStatus GetPageNumber
     }]} {
-        if {[string is integer -strict $lPageNumber] && $lPageNumber > 0} {
-            return $lPageNumber
-        }
+        set number [Decimal $lPageNumber]
+        if {$number ne "" && $number > 0} {return $number}
     }
 
     if {![catch {::QuickToolsDbo::String $pPage GetName} lPageName]} {
         if {[regexp {([0-9]+)$} $lPageName lWhole lCandidate]} {
-            if {$lCandidate > 0} {
-                return [expr {int($lCandidate)}]
-            }
+            return [Decimal $lCandidate]
         }
     }
     return 0
 }
 
-proc ::PageReferenceFix::CollectPageReferences {pPage pUsedName pMaxName} {
-    upvar 1 $pUsedName lUsed
-    upvar 1 $pMaxName lMax
-
-    foreach lPart [::QuickToolsDbo::Objects $pPage NewPartInstsIter NextPartInst delete_DboPagePartInstsIter] {
-        if {[::OrCADQuickTools::IsPlacedPart $lPart]} {
-            set lReference [::PageReferenceFix::GetReference $lPart]
-            if {$lReference eq ""} {error "\u5F53\u524D\u9875\u6709\u5668\u4EF6\u7684\u4F4D\u53F7\u65E0\u6CD5\u8BFB\u53D6\u3002"}
-            if {[::PageReferenceFix::SplitReference $lReference lPrefix lNumber]} {
-                set lPrefixKey [string toupper $lPrefix]
-                set lUsed($lPrefixKey,$lNumber) 1
-                if {![info exists lMax($lPrefixKey)] || $lNumber > $lMax($lPrefixKey)} {
-                    set lMax($lPrefixKey) $lNumber
+# Keep the append position local, but reserve both instance and occurrence
+# numbers from every sheet. The editor can return a placed or a part pointer.
+proc ::PageReferenceFix::CollectDesignReferences {active state usedName maxName currentName} {
+    upvar 1 $usedName used $maxName maximum $currentName current
+    set design [::TitleBlockSync::GetActiveDesign]
+    if {[::QuickToolsDbo::Null $design]} {error "\u65E0\u6CD5\u786E\u5B9A\u5F53\u524D\u8BBE\u8BA1\u3002"}
+    set problem [::PageAutoAnnotate::CollectPartOccurrences $design $state occurrences]
+    if {$problem ne ""} {error $problem}
+    set hasOccurrences [array size occurrences]
+    set found 0
+    foreach pair [::QuickToolsDbo::SchematicPages $design] {
+        set page [lindex $pair 1]
+        if {$page eq $active} {set found 1}
+        foreach part [::QuickToolsDbo::Objects $page NewPartInstsIter NextPartInst delete_DboPagePartInstsIter] {
+            if {![::OrCADQuickTools::IsPlacedPart $part]} {continue}
+            set ref [GetReference $part]
+            if {$ref eq ""} {error "\u8BBE\u8BA1\u4E2D\u6709\u5668\u4EF6\u7684\u4F4D\u53F7\u65E0\u6CD5\u8BFB\u53D6\u3002"}
+            set occ ""
+            set visible $ref
+            if {$hasOccurrences} {
+                if {![info exists occurrences($part)]} {error "$ref \u7F3A\u5C11\u5BF9\u5E94\u7684\u5C42\u6B21\u5B9E\u4F8B\u3002"}
+                set occ $occurrences($part)
+                set visible [string trim [lindex [::PageAutoAnnotate::ReadReferenceProperty $occ] 1]]
+                if {$visible eq ""} {error "\u65E0\u6CD5\u8BFB\u53D6 $ref \u7684\u5C42\u6B21\u5B9E\u4F8B\u4F4D\u53F7\u3002"}
+            }
+            foreach alias [list $ref $visible] {
+                if {![regexp {^([^0-9?]+)([0-9]+)[A-Za-z]*$} $alias -> prefix digits]} {continue}
+                set key [string toupper $prefix]
+                set number [Decimal $digits]
+                set used($key,$number) 1
+                if {$page eq $active && (![info exists maximum($key)] || $number > $maximum($key))} {
+                    set maximum($key) $number
                 }
+            }
+            if {$page eq $active} {
+                set current($part) [list $part $occ $ref $visible]
+                set placed [DboPartInstToDboPlacedInst $part]
+                if {![::QuickToolsDbo::Null $placed]} {set current($placed) $current($part)}
             }
         }
     }
+    if {!$found} {error "\u5F53\u524D\u9875\u4E0D\u5C5E\u4E8E\u6D3B\u52A8\u8BBE\u8BA1\u3002"}
+}
+
+proc ::PageReferenceFix::Matches {part occ expected} {
+    if {[GetReference $part] ne $expected} {return 0}
+    if {$occ eq ""} {return 1}
+    return [expr {[lindex [::PageAutoAnnotate::ReadReferenceProperty $occ] 1] eq $expected}]
 }
 
 proc ::PageReferenceFix::FindNextNumber {pPrefixKey pRangeStart pRangeEnd pUsedName pMaxName} {
@@ -659,15 +949,33 @@ proc ::PageReferenceFix::FindNextNumber {pPrefixKey pRangeStart pRangeEnd pUsedN
     return 0
 }
 
+proc ::PageReferenceFix::Restore {changes} {
+    set failures 0
+    foreach change $changes {
+        foreach {part old target occ} $change break
+        if {[catch {
+            if {![Matches $part $occ $old]} {
+                if {![::PageAutoAnnotate::SetReference $part $old] || ![Matches $part $occ $old]} {
+                    error "\u65E0\u6CD5\u6062\u590D $old"
+                }
+            }
+        }]} {incr failures}
+    }
+    return $failures
+}
+
 proc ::PageReferenceFix::Run {} {
+    ::OrCADQuickTools::EndToolPick
     variable NumbersPerPage
 
     if {[catch {set lPage [GetActivePage]} lPageError] || $lPage == "NULL" || $lPage == ""} {
         puts "\u4FEE\u6B63\u4F4D\u53F7\u524D\u8BF7\u5148\u6253\u5F00\u539F\u7406\u56FE\u9875\u3002"
+        ::OrCADQuickTools::FailedPick
         return
     }
     if {[catch {set lSelectedObjects [GetSelectedObjects]} lSelectionError]} {
         puts "\u4FEE\u6B63\u4F4D\u53F7\u65F6\u65E0\u6CD5\u8BFB\u53D6\u6240\u9009\u5BF9\u8C61\u3002$lSelectionError"
+        ::OrCADQuickTools::FailedPick
         return
     }
 
@@ -676,6 +984,7 @@ proc ::PageReferenceFix::Run {} {
     catch {$lStatus -delete}
     if {$lReadFailed || $lPageNumber <= 0} {
         puts "\u65E0\u6CD5\u786E\u5B9A\u5F53\u524D\u9875\u7801\uFF0C\u672A\u4FEE\u6539\u4EFB\u4F55\u4F4D\u53F7\u3002\u8BF7\u68C0\u67E5\u6807\u9898\u680F\u4E2D\u7684 Page Number\u3002"
+        ::OrCADQuickTools::FailedPick
         return
     }
 
@@ -683,12 +992,19 @@ proc ::PageReferenceFix::Run {} {
     set lRangeEnd [expr {$lPageNumber * $NumbersPerPage + $NumbersPerPage - 1}]
     array set lUsed {}
     array set lMax {}
-    if {[catch {::PageReferenceFix::CollectPageReferences $lPage lUsed lMax} lError]} {
-        catch {tk_messageBox -type ok -icon error -title "\u4FEE\u6B63\u6240\u9009\u5668\u4EF6\u4F4D\u53F7" -message "\u65E0\u6CD5\u8BFB\u53D6\u5F53\u524D\u9875\u7684\u5668\u4EF6\u4F4D\u53F7\uFF0C\u672A\u4FEE\u6539\u4EFB\u4F55\u4F4D\u53F7\u3002\n\n$lError"}
+    set state [DboState]
+    set failed [catch {CollectDesignReferences $lPage $state lUsed lMax current} lError]
+    catch {$state -delete}
+    if {$failed} {
+        catch {::QuickDialogs::Native tk_messageBox -type ok -icon error -title "\u4FEE\u6B63\u6240\u9009\u5668\u4EF6\u4F4D\u53F7" -message "\u65E0\u6CD5\u6838\u5BF9\u5168\u8BBE\u8BA1\u4F4D\u53F7\uFF0C\u672A\u4FEE\u6539\u4EFB\u4F55\u4F4D\u53F7\u3002\n\n$lError"}
+        ::OrCADQuickTools::FailedPick
         return
     }
 
+    set changes {}
+    set restoreFailures 0
     set lUpdated 0
+    set repaint 0
     set lAlreadyCorrect 0
     set lSkipped 0
     set lFailed 0
@@ -699,8 +1015,9 @@ proc ::PageReferenceFix::Run {} {
             continue
         }
 
-        set lOldReference [::PageReferenceFix::GetReference $lObject]
-        if {![::PageReferenceFix::SplitReference $lOldReference lPrefix lOldNumber]} {
+        if {![info exists current($lObject)]} {incr lFailed; continue}
+        foreach {part occ lOldReference visible} $current($lObject) break
+        if {$visible ne $lOldReference || ![SplitReference $lOldReference lPrefix lOldNumber]} {
             incr lFailed
             continue
         }
@@ -710,6 +1027,12 @@ proc ::PageReferenceFix::Run {} {
             continue
         }
 
+        # Never split a multi-unit package or overwrite a separate occurrence.
+        if {[catch {::PageAutoAnnotate::PartPackage $part} package] || [lindex $package 2] != 1 ||
+            ![Matches $part $occ $lOldReference]} {
+            incr lFailed
+            continue
+        }
         set lPrefixKey [string toupper $lPrefix]
         set lNewNumber [::PageReferenceFix::FindNextNumber $lPrefixKey $lRangeStart $lRangeEnd lUsed lMax]
         if {$lNewNumber == 0} {
@@ -719,21 +1042,42 @@ proc ::PageReferenceFix::Run {} {
 
         set lNewReference "${lPrefix}${lNewNumber}"
         set lUsed($lPrefixKey,$lNewNumber) 1
-        if {[catch {::PageAutoAnnotate::SetReference $lObject $lNewReference} lOK] || !$lOK} {
+        if {[catch {$lObject GetOwner} owner] || $owner ne $lPage} {
             incr lFailed
             continue
         }
-
+        set repaint 1
+        set change [list $part $lOldReference $lNewReference $occ]
+        if {[catch {
+            expr {[::PageAutoAnnotate::SetReference $part $lNewReference] && [Matches $part $occ $lNewReference]}
+        } lOK] || !$lOK} {
+            incr restoreFailures [Restore [list $change]]
+            incr lFailed
+            continue
+        }
         set lMax($lPrefixKey) $lNewNumber
-        incr lUpdated
-        puts "\u4FEE\u6B63\u4F4D\u53F7\uFF1A$lOldReference \u2192 $lNewReference"
+        lappend changes $change
     }
 
-    catch {Menu "View::Zoom::Redraw"}
+    if {[llength $changes]} {
+        if {[catch {::OqtSave::Stage [list $lPage]} detail]} {
+            incr restoreFailures [Restore $changes]
+            ::OrCADQuickTools::FailedPick
+            catch {Menu "View::Zoom::Redraw"}
+            set message "\u4F4D\u53F7\u672A\u80FD\u767B\u8BB0\u4E3A\u5F85\u4FDD\u5B58\u3002$detail\n\u5DF2\u5C1D\u8BD5\u6062\u590D\uFF0C\u6062\u590D\u5931\u8D25\u9879\u6570\uFF1A$restoreFailures\u3002\u8BF7\u6838\u67E5\u540E\u518D\u4FDD\u5B58\u3002"
+            puts $message
+            catch {::QuickDialogs::Native tk_messageBox -type ok -icon error -title "\u4FEE\u6B63\u4F4D\u53F7" -message $message}
+            return
+        }
+        set lUpdated [llength $changes]
+        foreach change $changes {puts "\u4FEE\u6B63\u4F4D\u53F7\uFF1A[lindex $change 1] \u2192 [lindex $change 2]"}
+    }
+    if {$repaint} {catch {Menu "View::Zoom::Redraw"}}
     puts "\u4FEE\u6B63\u4F4D\u53F7\uFF1A\u7B2C $lPageNumber \u9875\uFF0C\u7F16\u53F7\u8303\u56F4 $lRangeStart\u2013$lRangeEnd\uFF0C\u5DF2\u66F4\u65B0 $lUpdated \u4E2A\uFF0C\u539F\u4F4D\u53F7\u5728\u8303\u56F4\u5185 $lAlreadyCorrect \u4E2A\uFF0C\u8DF3\u8FC7 $lSkipped \u4E2A\uFF0C\u5931\u8D25 $lFailed \u4E2A\u3002"
     if {$lFailed > 0} {
-        catch {tk_messageBox -type ok -icon warning -title "\u4FEE\u6B63\u6240\u9009\u5668\u4EF6\u4F4D\u53F7" \
-            -message "\u90E8\u5206\u4F4D\u53F7\u672A\u80FD\u4FEE\u6B63\u3002\u8BF7\u68C0\u67E5\u4F4D\u53F7\u683C\u5F0F\u53CA\u672C\u9875\u5269\u4F59\u53EF\u7528\u7F16\u53F7\u3002\n\n\u5DF2\u66F4\u65B0\uFF1A$lUpdated\n\u539F\u4F4D\u53F7\u5728\u8303\u56F4\u5185\uFF1A$lAlreadyCorrect\n\u8DF3\u8FC7\uFF1A$lSkipped\n\u66F4\u65B0\u6216\u6821\u9A8C\u5931\u8D25\uFF1A$lFailed"}
+        ::OrCADQuickTools::FailedPick
+        catch {::QuickDialogs::Native tk_messageBox -type ok -icon warning -title "\u4FEE\u6B63\u6240\u9009\u5668\u4EF6\u4F4D\u53F7" \
+            -message "\u90E8\u5206\u4F4D\u53F7\u672A\u80FD\u4FEE\u6B63\u3002\u8BF7\u68C0\u67E5\u4F4D\u53F7\u683C\u5F0F\u3001\u5C42\u6B21\u5B9E\u4F8B\u53CA\u5269\u4F59\u7A7A\u53F7\u3002\u591A\u5355\u5143\u5668\u4EF6\u8BF7\u4F7F\u7528\u4F4D\u53F7\u91CD\u6392\u3002\n\n\u5DF2\u66F4\u65B0\uFF1A$lUpdated\n\u539F\u4F4D\u53F7\u5728\u8303\u56F4\u5185\uFF1A$lAlreadyCorrect\n\u8DF3\u8FC7\uFF1A$lSkipped\n\u66F4\u65B0\u6216\u6821\u9A8C\u5931\u8D25\uFF1A$lFailed\n\u6062\u590D\u5931\u8D25\u9879\u6570\uFF1A$restoreFailures"}
     }
 }
 
@@ -808,6 +1152,7 @@ proc ::TitleBlockSync::PromptDialog {} {
     set lWindow .orcadTitleBlockSync
     catch {destroy $lWindow}
     toplevel $lWindow
+    wm withdraw $lWindow
     wm title $lWindow "\u540C\u6B65\u6240\u6709\u9875\u9762\u6807\u9898\u680F"
     wm resizable $lWindow 0 0
     wm protocol $lWindow WM_DELETE_WINDOW {
@@ -838,12 +1183,19 @@ proc ::TitleBlockSync::PromptDialog {} {
         set ::TitleBlockSync::DialogResult cancel
     }
     bind $lWindow <Destroy> {
-        if {%W eq ".orcadTitleBlockSync"} {set ::TitleBlockSync::DialogResult cancel}
+        if {[string equal %W ".orcadTitleBlockSync"]} {set ::TitleBlockSync::DialogResult cancel}
     }
+    ::QuickDialogs::Place $lWindow [::QuickDialogs::Area $lWindow]
+    if {![winfo exists $lWindow] || $DialogResult ne ""} {
+        catch {destroy $lWindow}
+        return ""
+    }
+    wm deiconify $lWindow
+    raise $lWindow
     focus $lWindow.project
     $lWindow.project selection range 0 end
     catch {grab set $lWindow}
-    tkwait variable ::TitleBlockSync::DialogResult
+    if {$DialogResult eq ""} {tkwait variable ::TitleBlockSync::DialogResult}
     catch {grab release $lWindow}
 
     set lResult $DialogResult
@@ -860,6 +1212,7 @@ proc ::TitleBlockSync::WriteProperty {pObject pName pValue} {
 }
 
 proc ::TitleBlockSync::Run {} {
+    ::OrCADQuickTools::EndToolPick
     variable Busy
     if {$Busy} {return}
     set Busy 1
@@ -867,14 +1220,14 @@ proc ::TitleBlockSync::Run {} {
     set Busy 0
     if {$lCode} {
         catch {destroy .orcadTitleBlockSync}
-        catch {tk_messageBox -type ok -icon error -title "\u540C\u6B65\u6807\u9898\u680F" -message "\u540C\u6B65\u6807\u9898\u680F\u5931\u8D25\u3002\n$lMessage"}
+        catch {::QuickDialogs::Native tk_messageBox -type ok -icon error -title "\u540C\u6B65\u6807\u9898\u680F" -message "\u540C\u6B65\u6807\u9898\u680F\u5931\u8D25\u3002\n$lMessage"}
     }
 }
 
 proc ::TitleBlockSync::Execute {} {
     set lDesign [::TitleBlockSync::GetActiveDesign]
     if {$lDesign == "NULL" || $lDesign == ""} {
-        catch {tk_messageBox -type ok -icon warning -title "\u540C\u6B65\u6807\u9898\u680F" \
+        catch {::QuickDialogs::Native tk_messageBox -type ok -icon warning -title "\u540C\u6B65\u6807\u9898\u680F" \
             -message "\u8BF7\u5148\u6253\u5F00\u9700\u8981\u540C\u6B65\u6807\u9898\u680F\u7684\u8BBE\u8BA1\u3002"}
         puts "\u540C\u6B65\u6807\u9898\u680F\uFF1A\u672A\u627E\u5230\u6D3B\u52A8\u8BBE\u8BA1\u3002"
         return
@@ -886,7 +1239,7 @@ proc ::TitleBlockSync::Execute {} {
         return
     }
 
-    set lConfirmation [tk_messageBox -type okcancel -default cancel -icon question \
+    set lConfirmation [::QuickDialogs::Native tk_messageBox -type okcancel -default cancel -icon question \
         -title "\u540C\u6B65\u6807\u9898\u680F" \
         -message "\u662F\u5426\u66F4\u65B0\u5F53\u524D\u8BBE\u8BA1\u7684\u6240\u6709\u6807\u9898\u680F\uFF1F\n\n\u9879\u76EE\u540D\u79F0\uFF08Doc\uFF09\uFF1A$lProjectName\n\u6807\u9898\uFF08Title\uFF09\uFF1A\u4F7F\u7528\u5404\u9875\u7684\u5B9E\u9645\u9875\u540D"]
     if {$lConfirmation != "ok"} {
@@ -895,6 +1248,7 @@ proc ::TitleBlockSync::Execute {} {
     }
 
     set lPageCount 0
+    set lTitleBlockCount 0
     set lPageWithoutTitleBlockCount 0
     set lPlan {}
     foreach lPageRecord [::QuickToolsDbo::SchematicPages $lDesign] {
@@ -904,32 +1258,49 @@ proc ::TitleBlockSync::Execute {} {
         incr lPageCount
         set lBlocks [::QuickToolsDbo::Objects $lPage NewTitleBlocksIter NextTitleBlock delete_DboPageTitleBlocksIter]
         if {![llength $lBlocks]} {incr lPageWithoutTitleBlockCount}
-        foreach lBlock $lBlocks {lappend lPlan [list $lBlock $lPageName]}
+        foreach lBlock $lBlocks {
+            foreach {field value} [list Doc $lProjectName Title $lPageName] {
+                set old [::QuickToolsDbo::String $lBlock GetEffectivePropStringValue $field]
+                if {$old ne $value} {lappend lPlan [list $lPage $lBlock $field $old $value]}
+            }
+        }
+        incr lTitleBlockCount [llength $lBlocks]
     }
-    set lTitleBlockCount [llength $lPlan]
-    set lUpdatedCount 0
-    set lFailedPropertyCount 0
-    foreach lItem $lPlan {
-        foreach {lBlock lPageName} $lItem break
-        set lDocOK [::TitleBlockSync::WriteProperty $lBlock Doc $lProjectName]
-        set lTitleOK [::TitleBlockSync::WriteProperty $lBlock Title $lPageName]
-        if {$lDocOK && $lTitleOK} {incr lUpdatedCount}
-        incr lFailedPropertyCount [expr {!$lDocOK + !$lTitleOK}]
+    set lJournal {}
+    array set changedBlocks {}
+    set pages {}
+    if {[catch {
+        foreach lItem $lPlan {
+            foreach {page block field old value} $lItem break
+            lappend lJournal [list $block $field $old]
+            if {![WriteProperty $block $field $value] ||
+                [::QuickToolsDbo::String $block GetEffectivePropStringValue $field] ne $value} {
+                error "\u6807\u9898\u680F $field \u5199\u5165\u6216\u56DE\u8BFB\u5931\u8D25\u3002"
+            }
+            set changedBlocks($block) 1
+            lappend pages $page
+        }
+        set changedCount [::OqtSave::Stage $pages]
+    } detail]} {
+        set failures [RestoreProperties $lJournal]
+        catch {Menu "View::Zoom::Redraw"}
+        error "$detail\n\u5DF2\u5C1D\u8BD5\u6062\u590D\u539F\u5C5E\u6027\uFF0C\u6062\u590D\u5931\u8D25\u9879\u6570\uFF1A$failures\u3002\u8BF7\u6838\u67E5\u540E\u518D\u4FDD\u5B58\u3002"
     }
-    catch {Menu "View::Zoom::Redraw"}
+    set lUpdatedCount [array size changedBlocks]
+    if {$lUpdatedCount} {catch {Menu "View::Zoom::Redraw"}}
 
     if {$lTitleBlockCount == 0} {
         set lIcon warning
         set lMessage "\u672A\u627E\u5230\u6807\u9898\u680F\uFF0C\u672A\u4FEE\u6539\u4EFB\u4F55\u5C5E\u6027\u3002"
-    } elseif {$lFailedPropertyCount > 0} {
-        set lIcon warning
-        set lMessage "\u90E8\u5206\u6807\u9898\u680F\u672A\u80FD\u5B8C\u6210\u540C\u6B65\u3002\n\n\u603B\u9875\u6570\uFF1A$lPageCount\n\u5DF2\u66F4\u65B0\u6807\u9898\u680F\uFF1A$lUpdatedCount / $lTitleBlockCount\n\u5199\u5165\u5931\u8D25\u7684\u5C5E\u6027\uFF1A$lFailedPropertyCount\n\u6CA1\u6709\u6807\u9898\u680F\u7684\u9875\u9762\uFF1A$lPageWithoutTitleBlockCount\n\n\u8BF7\u6838\u5BF9\u7ED3\u679C\u540E\u518D\u4FDD\u5B58\u8BBE\u8BA1\u3002"
+    } elseif {!$lUpdatedCount} {
+        set lIcon info
+        set lMessage "\u6807\u9898\u680F\u5DF2\u7B26\u5408\u8981\u6C42\uFF0C\u65E0\u9700\u4FEE\u6539\u3002"
     } else {
         set lIcon info
-        set lMessage "\u6807\u9898\u680F\u540C\u6B65\u5B8C\u6210\u3002\n\n\u603B\u9875\u6570\uFF1A$lPageCount\n\u5DF2\u66F4\u65B0\u6807\u9898\u680F\uFF1A$lUpdatedCount\n\u6CA1\u6709\u6807\u9898\u680F\u7684\u9875\u9762\uFF1A$lPageWithoutTitleBlockCount\n\n\u8BF7\u6838\u5BF9\u7ED3\u679C\u540E\u4FDD\u5B58\u8BBE\u8BA1\u3002"
+        set lMessage "\u6807\u9898\u680F\u540C\u6B65\u5B8C\u6210\u3002\n\n\u603B\u9875\u6570\uFF1A$lPageCount\n\u5DF2\u66F4\u65B0\u6807\u9898\u680F\uFF1A$lUpdatedCount\n\u6CA1\u6709\u6807\u9898\u680F\u7684\u9875\u9762\uFF1A$lPageWithoutTitleBlockCount\n\n[::OqtSave::Hint $changedCount]"
     }
-    catch {tk_messageBox -type ok -icon $lIcon -title "\u540C\u6B65\u6807\u9898\u680F" -message $lMessage}
-    puts "\u6807\u9898\u680F\u540C\u6B65\uFF1A\u5171 $lPageCount \u9875\uFF0C\u6807\u9898\u680F $lTitleBlockCount \u4E2A\uFF0C\u5DF2\u66F4\u65B0 $lUpdatedCount \u4E2A\uFF0C\u7F3A\u5C11\u6807\u9898\u680F $lPageWithoutTitleBlockCount \u9875\uFF0C\u5199\u5165\u5931\u8D25 $lFailedPropertyCount \u9879\uFF0C\u9879\u76EE\u540D\u79F0\uFF08Doc\uFF09\u4E3A $lProjectName\u3002"
+    catch {::QuickDialogs::Native tk_messageBox -type ok -icon $lIcon -title "\u540C\u6B65\u6807\u9898\u680F" -message $lMessage}
+    puts "\u6807\u9898\u680F\u540C\u6B65\uFF1A\u5171 $lPageCount \u9875\uFF0C\u6807\u9898\u680F $lTitleBlockCount \u4E2A\uFF0C\u5DF2\u66F4\u65B0 $lUpdatedCount \u4E2A\uFF0C\u7F3A\u5C11\u6807\u9898\u680F $lPageWithoutTitleBlockCount \u9875\uFF0C\u9879\u76EE\u540D\u79F0\uFF08Doc\uFF09\u4E3A $lProjectName\u3002"
 }
 
 # -----------------------------------------------------------------------------
@@ -1158,7 +1529,7 @@ proc ::PageAutoAnnotate::ReadReferenceProperty {pObject} {
     if {[catch {::QuickToolsDbo::String $pObject GetEffectivePropStringValue Reference} lText]} {
         return [list 0 ""]
     }
-    return [list 1 [string trim $lText]]
+    return [list 1 $lText]
 }
 
 proc ::PageAutoAnnotate::CollectPartOccurrences {pDesign pStatus pOccurrencesName} {
@@ -1251,7 +1622,7 @@ proc ::PageAutoAnnotate::ReadTitleProperty {pTitleBlock pName} {
     if {[catch {::QuickToolsDbo::String $pTitleBlock GetEffectivePropStringValue $pName} lText]} {
         return [list 0 ""]
     }
-    return [list 1 [string trim $lText]]
+    return [list 1 $lText]
 }
 
 proc ::PageAutoAnnotate::ReadPageTitleBlocks {pPage} {
@@ -1266,36 +1637,43 @@ proc ::PageAutoAnnotate::ReadPageTitleBlocks {pPage} {
 
 proc ::PageAutoAnnotate::ApplyPageNumbers {pPagePlan pPageCount pJournalName} {
     upvar 1 $pJournalName lJournal
+    set pages {}
     foreach lPageRecord $pPagePlan {
         set lNumber [lindex $lPageRecord 3]
         set lPageName [lindex $lPageRecord 2]
         foreach lTitleRecord [lindex $lPageRecord 5] {
             set lTitleBlock [lindex $lTitleRecord 0]
             foreach {lProperty lValue lOldIndex} [list "Page Number" $lNumber 1 "Page Count" $pPageCount 2] {
-                lappend lJournal [list $lTitleBlock $lProperty [lindex [lindex $lTitleRecord $lOldIndex] 1]]
+                set old [lindex [lindex $lTitleRecord $lOldIndex] 1]
+                if {$old eq $lValue} {continue}
+                lappend lJournal [list $lTitleBlock $lProperty $old]
+                lappend pages [lindex $lPageRecord 1]
                 if {![::TitleBlockSync::WriteProperty $lTitleBlock $lProperty $lValue]} {
                     error "\u65E0\u6CD5\u66F4\u65B0 $lPageName \u6807\u9898\u680F\u4E2D\u7684 $lProperty\u3002"
                 }
             }
             set lVisibleNumber [::PageAutoAnnotate::ReadTitleProperty $lTitleBlock "Page Number"]
             set lVisibleCount [::PageAutoAnnotate::ReadTitleProperty $lTitleBlock "Page Count"]
-            if {![lindex $lVisibleNumber 0] || [lindex $lVisibleNumber 1] != $lNumber ||
-                ![lindex $lVisibleCount 0] || [lindex $lVisibleCount 1] != $pPageCount} {
+            if {![lindex $lVisibleNumber 0] || [lindex $lVisibleNumber 1] ne $lNumber ||
+                ![lindex $lVisibleCount 0] || [lindex $lVisibleCount 1] ne $pPageCount} {
                 error "$lPageName \u7684\u9875\u7801\u548C\u603B\u9875\u6570\u6821\u9A8C\u5931\u8D25\u3002\n\u9884\u671F\uFF1A$lNumber / $pPageCount\n\u5B9E\u9645\uFF1A[lindex $lVisibleNumber 1] / [lindex $lVisibleCount 1]"
             }
             catch {puts "\u9875\u7801\u6821\u9A8C\u901A\u8FC7\uFF1A$lPageName \u2192 $lNumber / $pPageCount"}
         }
     }
+    return [::OqtSave::Stage $pages]
 }
 
-proc ::PageAutoAnnotate::RestorePageNumbers {pJournal} {
+proc ::TitleBlockSync::RestoreProperties {pJournal} {
     set lFailures 0
     for {set i [expr {[llength $pJournal] - 1}]} {$i >= 0} {incr i -1} {
         foreach {lTitleBlock lProperty lOriginal} [lindex $pJournal $i] break
+        if {![catch {::QuickToolsDbo::String $lTitleBlock GetEffectivePropStringValue $lProperty} current] &&
+            $current eq $lOriginal} {continue}
         if {[catch {
             if {![::TitleBlockSync::WriteProperty $lTitleBlock $lProperty $lOriginal]} {error "\u6062\u590D\u539F\u5C5E\u6027\u65F6\u5199\u5165\u5931\u8D25\u3002"}
-            set lRestored [::PageAutoAnnotate::ReadTitleProperty $lTitleBlock $lProperty]
-            if {![lindex $lRestored 0] || ![string equal [lindex $lRestored 1] $lOriginal]} {
+            set lRestored [::QuickToolsDbo::String $lTitleBlock GetEffectivePropStringValue $lProperty]
+            if {$lRestored ne $lOriginal} {
                 error "\u6062\u590D\u539F\u5C5E\u6027\u540E\u56DE\u8BFB\u6821\u9A8C\u5931\u8D25\u3002"
             }
         }]} {incr lFailures}
@@ -1534,6 +1912,7 @@ proc ::PageAutoAnnotate::RestoreOriginalReferences {pPlan pRecordsName} {
 }
 
 proc ::PageAutoAnnotate::Run {pMode} {
+    ::OrCADQuickTools::EndToolPick
     variable Busy
     if {[info exists Busy] && $Busy} {return}
     set Busy 1
@@ -1553,15 +1932,15 @@ proc ::PageAutoAnnotate::Run {pMode} {
         } else {
             set message "\u4F4D\u53F7\u91CD\u6392\u672A\u5B8C\u6210\u3002\u8BF7\u68C0\u67E5\u8BBE\u8BA1\u548C\u539F\u7406\u56FE\u9875\u3002\n\n$message"
         }
-        catch {tk_messageBox -type ok -icon error -title $title -message $message}
+        catch {::QuickDialogs::Native tk_messageBox -type ok -icon error -title $title -message $message}
     }
 }
 
-proc ::PageAutoAnnotate::Reannotate {pMode} {
+proc ::PageAutoAnnotate::Reannotate {pMode {approved {}}} {
     set lTitle "\u91CD\u6392\u5668\u4EF6\u4F4D\u53F7"
     set lDesign [::TitleBlockSync::GetActiveDesign]
     if {$lDesign == "NULL" || $lDesign == ""} {
-        catch {tk_messageBox -type ok -icon warning -title $lTitle \
+        catch {::QuickDialogs::Native tk_messageBox -type ok -icon warning -title $lTitle \
             -message "\u8BF7\u5148\u6253\u5F00\u9700\u8981\u91CD\u6392\u4F4D\u53F7\u7684\u8BBE\u8BA1\u3002"}
         puts "\u4F4D\u53F7\u91CD\u6392\uFF1A\u672A\u627E\u5230\u6D3B\u52A8\u8BBE\u8BA1\u3002"
         return
@@ -1570,7 +1949,7 @@ proc ::PageAutoAnnotate::Reannotate {pMode} {
     set lCurrentPage "NULL"
     catch {set lCurrentPage [GetActivePage]}
     if {$pMode == "current" && ($lCurrentPage == "NULL" || $lCurrentPage == "")} {
-        catch {tk_messageBox -type ok -icon warning -title $lTitle \
+        catch {::QuickDialogs::Native tk_messageBox -type ok -icon warning -title $lTitle \
             -message "\u8BF7\u5148\u6253\u5F00\u9700\u8981\u91CD\u6392\u4F4D\u53F7\u7684\u539F\u7406\u56FE\u9875\u3002"}
         return
     }
@@ -1583,7 +1962,7 @@ proc ::PageAutoAnnotate::Reannotate {pMode} {
         if {[catch {::PageReferenceFix::GetCurrentPageNumber $lCurrentPage $lStatus} lCurrentPageNumber] ||
             $lCurrentPageNumber <= 0} {
             catch {$lStatus -delete}
-            catch {tk_messageBox -type ok -icon error -title $lTitle \
+            catch {::QuickDialogs::Native tk_messageBox -type ok -icon error -title $lTitle \
                 -message "\u65E0\u6CD5\u786E\u5B9A\u5F53\u524D\u9875\u7801\uFF0C\u8BF7\u68C0\u67E5\u6807\u9898\u680F\u4E2D\u7684 Page Number\u3002"}
             return
         }
@@ -1606,14 +1985,14 @@ proc ::PageAutoAnnotate::Reannotate {pMode} {
         set lDetail [join $lInvalidPages {, }]
         if {$lReadCode} {set lDetail $lReadResult}
         if {$lDetail == ""} {set lDetail "\u65E0\u6CD5\u8BFB\u53D6\u539F\u7406\u56FE\u9875\u9762\u3002"}
-        catch {tk_messageBox -type ok -icon error -title $lTitle \
+        catch {::QuickDialogs::Native tk_messageBox -type ok -icon error -title $lTitle \
             -message "\u8BFB\u53D6\u8BBE\u8BA1\u5931\u8D25\uFF0C\u672A\u4F5C\u4EFB\u4F55\u4FEE\u6539\u3002\n\n$lDetail"}
         return
     }
 
     if {[llength $lInvalidPages] > 0} {
         catch {$lStatus -delete}
-        catch {tk_messageBox -type ok -icon error -title $lTitle \
+        catch {::QuickDialogs::Native tk_messageBox -type ok -icon error -title $lTitle \
             -message "\u4F4D\u53F7\u91CD\u6392\u5DF2\u505C\u6B62\uFF0C\u672A\u4F5C\u4EFB\u4F55\u4FEE\u6539\u3002\u8BF7\u68C0\u67E5\u4EE5\u4E0B\u9879\u76EE\u3002\n\n[join $lInvalidPages "\n"]"}
         return
     }
@@ -1622,6 +2001,7 @@ proc ::PageAutoAnnotate::Reannotate {pMode} {
     array set lSelectedGroups {}
     array set lAnchorPageName {}
     set lSkippedInScope {}
+    set retained {}; set reserved {}
     foreach lGroupKey $lGroupOrder {
         set lAnchor ""
         foreach lRecord $lGroupRecords($lGroupKey) {
@@ -1648,6 +2028,7 @@ proc ::PageAutoAnnotate::Reannotate {pMode} {
                 set lRecord [lindex $lGroupRecords($lGroupKey) 0]
                 set lRef [lindex $lRecord 8]
                 if {$lRef eq ""} {set lRef [lindex $lRecord 7]}
+                lappend retained [list [lindex $lAnchor 0] [lindex $lAnchor 1] $lRef $lSkippedGroups($lGroupKey)]
                 lappend lSkippedInScope "[lindex $lAnchor 1] / $lRef: $lSkippedGroups($lGroupKey)"
                 continue
             }
@@ -1663,13 +2044,13 @@ proc ::PageAutoAnnotate::Reannotate {pMode} {
 
     set lSkipSummary ""
     if {[llength $lSkippedInScope]} {
-        foreach lSkipped $lSkippedInScope {puts "\u4F4D\u53F7\u91CD\u6392\u9884\u89C8\uFF1A\u4FDD\u7559 $lSkipped"}
+        if {![llength $approved]} {foreach lSkipped $lSkippedInScope {puts "\u4F4D\u53F7\u91CD\u6392\u9884\u89C8\uFF1A\u4FDD\u7559 $lSkipped"}}
         set lSkipSummary "\n\u4FDD\u7559\u539F\u4F4D\u53F7\uFF1A[llength $lSkippedInScope] \u4E2A\n[join [lrange $lSkippedInScope 0 4] \n]"
         if {[llength $lSkippedInScope] > 5} {append lSkipSummary "\n\u5176\u4F59\u6761\u76EE\u8BF7\u67E5\u770B\u547D\u4EE4\u7A97\u53E3\u3002"}
     }
     if {[array size lSelectedGroups] == 0} {
         catch {$lStatus -delete}
-        catch {tk_messageBox -type ok -icon warning -title $lTitle \
+        catch {::QuickDialogs::Native tk_messageBox -type ok -icon warning -title $lTitle \
             -message "\u5F53\u524D\u8303\u56F4\u5185\u6CA1\u6709\u53EF\u91CD\u6392\u7684\u5668\u4EF6\uFF0C\u672A\u4FEE\u6539\u4EFB\u4F55\u4F4D\u53F7\u3002$lSkipSummary"}
         return
     }
@@ -1697,7 +2078,8 @@ proc ::PageAutoAnnotate::Reannotate {pMode} {
                 set lOccupiedPages [ReservedPages [list $lPrefix $lNewReference] lExistingOwners lSelectedGroups]
                 if {![llength $lOccupiedPages]} {break}
                 incr lReservedInRange
-                ::OrCADQuickTools::Log "\u4F4D\u53F7\u91CD\u6392\u9884\u89C8\uFF1A\u8DF3\u8FC7 $lNewReference\uFF0C\u5DF2\u7531[join $lOccupiedPages "\u3001"]\u5360\u7528\u3002"
+                lappend reserved [list $lPageNumber $lNewReference $lOccupiedPages]
+                if {![llength $approved]} {::OrCADQuickTools::Log "\u4F4D\u53F7\u91CD\u6392\u9884\u89C8\uFF1A\u8DF3\u8FC7 $lNewReference\uFF0C\u5DF2\u7531[join $lOccupiedPages "\u3001"]\u5360\u7528\u3002"}
                 incr lSequence
             }
             if {$lSequence > $lMaxPerPrefix} {
@@ -1716,7 +2098,7 @@ proc ::PageAutoAnnotate::Reannotate {pMode} {
     }
     if {$lPlanError != ""} {
         catch {$lStatus -delete}
-        catch {tk_messageBox -type ok -icon error -title $lTitle \
+        catch {::QuickDialogs::Native tk_messageBox -type ok -icon error -title $lTitle \
             -message "$lPlanError\n\u672A\u4FEE\u6539\u4EFB\u4F55\u4F4D\u53F7\u3002"}
         return
     }
@@ -1743,7 +2125,7 @@ proc ::PageAutoAnnotate::Reannotate {pMode} {
     }
     if {$lPlanError != ""} {
         catch {$lStatus -delete}
-        catch {tk_messageBox -type ok -icon error -title $lTitle \
+        catch {::QuickDialogs::Native tk_messageBox -type ok -icon error -title $lTitle \
             -message "$lPlanError\n\u672A\u4FEE\u6539\u4EFB\u4F55\u4F4D\u53F7\u3002"}
         return
     }
@@ -1762,15 +2144,31 @@ proc ::PageAutoAnnotate::Reannotate {pMode} {
         set lScopePageCount 1
     }
     set lSkippedCount [lindex $lStats 2]
-    set lConfirmation "cancel"
-    catch {set lConfirmation [tk_messageBox -type okcancel -default cancel -icon warning \
-        -title $lTitle \
-        -message "$lWarningText\n\n\u8303\u56F4\uFF1A$lScopeText\n\u9875\u6570\uFF1A$lScopePageCount\n\u8BA1\u5212\u91CD\u6392\u4F4D\u53F7\uFF1A[llength $lPlan] \u4E2A\n\u5668\u4EF6\u5355\u5143\uFF1A$lObjectCount \u4E2A\n\u8BBE\u8BA1\u4E2D\u4E0D\u53C2\u4E0E\u7F16\u53F7\u7684\u5BF9\u8C61\uFF1A$lSkippedCount \u4E2A$lSkipSummary\n\u6392\u5E8F\uFF1A\u4ECE\u5DE6\u5230\u53F3\uFF0C\u518D\u4ECE\u4E0A\u5230\u4E0B\n\n\u8BF7\u786E\u8BA4\u5DF2\u5907\u4EFD\u8BBE\u8BA1\u3002\u662F\u5426\u7EE7\u7EED\uFF1F"]}
-    if {$lConfirmation != "ok"} {
+    set proof [::QuickRefPlan::Seal $pMode $lDesign $lCurrentPage $lPlan lGroupRecords \
+        lPageOccurrences $reserved $retained $lStats]
+    array set changedRecords {}
+    foreach {preview changes changedUnits} [::QuickRefPlan::Describe $lPlan lGroupRecords $reserved $retained changedRecords] break
+    set summary "$lScopeText \u00B7 \u53D8\u66F4 [llength $changes] / [llength $lPlan] \u4E2A\u4F4D\u53F7 \u00B7 $changedUnits \u4E2A\u5355\u5143 \u00B7 \u8DF3\u8FC7\u6216\u4FDD\u7559 [expr {[llength $retained]+[llength $reserved]}] \u9879"
+    if {![llength $approved]} {
         catch {$lStatus -delete}
-        puts "\u4F4D\u53F7\u91CD\u6392\u5DF2\u53D6\u6D88\uFF0C\u672A\u4FEE\u6539\u4EFB\u4F55\u4F4D\u53F7\u3002"
+        set message "$lWarningText\n\n\u8303\u56F4\uFF1A$lScopeText\n\u9875\u6570\uFF1A$lScopePageCount\n\u8BA1\u5212\u91CD\u6392\u4F4D\u53F7\uFF1A[llength $lPlan] \u4E2A\n\u5668\u4EF6\u5355\u5143\uFF1A$lObjectCount \u4E2A\n\u8BBE\u8BA1\u4E2D\u4E0D\u53C2\u4E0E\u7F16\u53F7\u7684\u5BF9\u8C61\uFF1A$lSkippedCount \u4E2A$lSkipSummary\n\u6392\u5E8F\uFF1A\u4ECE\u5DE6\u5230\u53F3\uFF0C\u518D\u4ECE\u4E0A\u5230\u4E0B\n\n\u8BF7\u786E\u8BA4\u5DF2\u5907\u4EFD\u8BBE\u8BA1\u3002\u662F\u5426\u7EE7\u7EED\uFF1F"
+        set warning "$lWarningText \u987A\u5E8F\u4E3A\u4ECE\u5DE6\u5230\u53F3\uFF0C\u518D\u4ECE\u4E0A\u5230\u4E0B\u3002"
+        set answer [::QuickRefPlan::Confirm $summary $warning $preview [llength $changes] $message]
+        if {$answer ne "ok" || ![llength $changes]} {
+            puts "\u4F4D\u53F7\u91CD\u6392\u5DF2\u53D6\u6D88\u6216\u65E0\u53D8\u5316\uFF0C\u672A\u4FEE\u6539\u4EFB\u4F55\u4F4D\u53F7\u3002"
+            return
+        }
+        # Window events may close, edit, reannotate or switch the design.
+        # Rebuild the whole plan. No handle from this pass is used to write.
+        Reannotate $pMode $proof
         return
     }
+    if {$approved ne $proof} {
+        catch {$lStatus -delete}
+        error "\u9884\u89C8\u540E\u8BBE\u8BA1\u3001\u9009\u9875\u6216\u7F16\u53F7\u8BA1\u5212\u5DF2\u6539\u53D8\u3002\u672A\u4FEE\u6539\u4EFB\u4F55\u4F4D\u53F7\uFF0C\u8BF7\u91CD\u65B0\u9884\u89C8\u3002"
+    }
+    set lPlan $changes
+    set lObjectCount $changedUnits
 
     array set lTemporaryReferences {}
     set lTemporaryNumber 900000000
@@ -1796,7 +2194,7 @@ proc ::PageAutoAnnotate::Reannotate {pMode} {
         foreach lItem $lPlan {
             set lGroupKey [lindex $lItem 0]
             lappend lAttempted $lItem
-            if {![::PageAutoAnnotate::ApplyReferenceToGroup $lGroupRecords($lGroupKey) $lTemporaryReferences($lGroupKey)]} {
+            if {![::PageAutoAnnotate::ApplyReferenceToGroup $changedRecords($lGroupKey) $lTemporaryReferences($lGroupKey)]} {
                 error "\u5206\u914D\u4E34\u65F6\u4F4D\u53F7\u5931\u8D25\uFF0C\u539F\u4F4D\u53F7\u4E3A [lindex $lItem 1]\u3002"
             }
         }
@@ -1804,10 +2202,11 @@ proc ::PageAutoAnnotate::Reannotate {pMode} {
         foreach lItem $lPlan {
             set lGroupKey [lindex $lItem 0]
             set lNewReference [lindex $lItem 2]
-            if {![::PageAutoAnnotate::ApplyReferenceToGroup $lGroupRecords($lGroupKey) $lNewReference]} {
+            if {![::PageAutoAnnotate::ApplyReferenceToGroup $changedRecords($lGroupKey) $lNewReference]} {
                 error "\u5199\u5165\u76EE\u6807\u4F4D\u53F7 $lNewReference \u5931\u8D25\u3002"
             }
         }
+        set changedPages {}
         foreach lItem $lPlan {
             set lTarget [lindex $lItem 2]
             foreach lRecord $lGroupRecords([lindex $lItem 0]) {
@@ -1826,29 +2225,37 @@ proc ::PageAutoAnnotate::Reannotate {pMode} {
                 }
                 CheckGroupMember $lRecord
             }
+            foreach lRecord $changedRecords([lindex $lItem 0]) {
+                lappend changedPages [lindex $lRecord 5]
+            }
         }
+        set changedCount [::OqtSave::Stage $changedPages]
     } lOperationError]} {
         # Free original refdes before restoration if final writes had begun.
         # Continue the restore even when one temporary write fails.
         if {$lFinalPhase} {
             foreach lItem $lAttempted {
                 set lGroupKey [lindex $lItem 0]
-                catch {::PageAutoAnnotate::ApplyReferenceToGroup $lGroupRecords($lGroupKey) $lTemporaryReferences($lGroupKey)}
+                catch {::PageAutoAnnotate::ApplyReferenceToGroup $changedRecords($lGroupKey) $lTemporaryReferences($lGroupKey)}
             }
         }
-        set lRestoreFailures [::PageAutoAnnotate::RestoreOriginalReferences $lAttempted lGroupRecords]
+        set lRestoreFailures [::PageAutoAnnotate::RestoreOriginalReferences $lAttempted changedRecords]
         catch {Menu "View::Zoom::Redraw"}
-        catch {tk_messageBox -type ok -icon error -title $lTitle \
+        catch {::QuickDialogs::Native tk_messageBox -type ok -icon error -title $lTitle \
             -message "\u4F4D\u53F7\u91CD\u6392\u5931\u8D25\u3002$lOperationError\n\n\u5DF2\u5C1D\u8BD5\u6062\u590D\u539F\u4F4D\u53F7\uFF0C\u6062\u590D\u5931\u8D25\u9879\u6570\uFF1A$lRestoreFailures\u3002"}
         puts "\u4F4D\u53F7\u91CD\u6392\u5931\u8D25\uFF1A$lOperationError \u6062\u590D\u5931\u8D25\u9879\u6570\uFF1A$lRestoreFailures\u3002"
         return
     }
 
+    if {[catch {::QuickRefPlan::Remember $lDesign $summary $preview} note]} {
+        puts "\u4F4D\u53F7\u5DF2\u66F4\u65B0\uFF0C\u4F46\u65E0\u6CD5\u4FDD\u7559\u672C\u6B21\u8BB0\u5F55\u3002$note"
+    }
     catch {Menu "View::Zoom::Redraw"}
-    catch {tk_messageBox -type ok -icon info -title $lTitle \
-        -message "\u4F4D\u53F7\u91CD\u6392\u5B8C\u6210\u3002\n\n\u8303\u56F4\uFF1A$lScopeText\n\u5DF2\u91CD\u6392\u4F4D\u53F7\uFF1A[llength $lPlan] \u4E2A\n\u5668\u4EF6\u5355\u5143\uFF1A$lObjectCount \u4E2A\n\u8BBE\u8BA1\u4E2D\u4E0D\u53C2\u4E0E\u7F16\u53F7\u7684\u5BF9\u8C61\uFF1A$lSkippedCount \u4E2A$lSkipSummary\n\n\u8BF7\u68C0\u67E5\u7ED3\u679C\u540E\u4FDD\u5B58\u8BBE\u8BA1\u3002"}
+    catch {::QuickDialogs::Native tk_messageBox -type ok -icon info -title $lTitle \
+        -message "\u4F4D\u53F7\u91CD\u6392\u5B8C\u6210\u3002\n\n\u8303\u56F4\uFF1A$lScopeText\n\u5DF2\u91CD\u6392\u4F4D\u53F7\uFF1A[llength $lPlan] \u4E2A\n\u5668\u4EF6\u5355\u5143\uFF1A$lObjectCount \u4E2A\n\u8BBE\u8BA1\u4E2D\u4E0D\u53C2\u4E0E\u7F16\u53F7\u7684\u5BF9\u8C61\uFF1A$lSkippedCount \u4E2A$lSkipSummary\n\n[::OqtSave::Hint $changedCount]"}
     puts "\u4F4D\u53F7\u91CD\u6392\u5B8C\u6210\uFF1A$lScopeText\uFF0C\u5171 $lScopePageCount \u9875\uFF0C\u91CD\u6392 [llength $lPlan] \u4E2A\u4F4D\u53F7\uFF0C\u6D89\u53CA $lObjectCount \u4E2A\u5355\u5143\uFF0C\u8DF3\u8FC7 $lOccupiedCount \u4E2A\u5DF2\u5360\u7528\u4F4D\u53F7\u3002"
 }
+
 
 proc ::PageAutoAnnotate::RunCurrent {} {
     ::PageAutoAnnotate::Run current
@@ -1865,7 +2272,7 @@ proc ::PageAutoAnnotate::RunPageNumbers {} {
 proc ::PageAutoAnnotate::ResetPageNumbers {} {
     set lDesign [::TitleBlockSync::GetActiveDesign]
     if {$lDesign == "NULL" || $lDesign == ""} {
-        catch {tk_messageBox -type ok -icon warning -title "\u91CD\u7F6E\u9875\u7801\u548C\u603B\u9875\u6570" \
+        catch {::QuickDialogs::Native tk_messageBox -type ok -icon warning -title "\u91CD\u7F6E\u9875\u7801\u548C\u603B\u9875\u6570" \
             -message "\u8BF7\u5148\u6253\u5F00\u9700\u8981\u91CD\u7F6E\u9875\u7801\u7684\u8BBE\u8BA1\u3002"}
         return
     }
@@ -1899,7 +2306,7 @@ proc ::PageAutoAnnotate::ResetPageNumbers {} {
     if {[llength $lPagePlan] == 0 || [llength $lInvalidPages] > 0} {
         set lDetail [join $lInvalidPages \n]
         if {$lDetail == ""} {set lDetail "\u672A\u627E\u5230\u539F\u7406\u56FE\u9875\u3002"}
-        catch {tk_messageBox -type ok -icon error -title "\u91CD\u7F6E\u9875\u7801\u548C\u603B\u9875\u6570" \
+        catch {::QuickDialogs::Native tk_messageBox -type ok -icon error -title "\u91CD\u7F6E\u9875\u7801\u548C\u603B\u9875\u6570" \
             -message "\u65E0\u6CD5\u91CD\u7F6E\u9875\u7801\uFF0C\u672A\u4F5C\u4EFB\u4F55\u4FEE\u6539\u3002\n\n$lDetail"}
         return
     }
@@ -1915,7 +2322,7 @@ proc ::PageAutoAnnotate::ResetPageNumbers {} {
         append lPreview "\n\u53E6\u6709 [expr {$lIndex - 8}] \u9875\uFF0C\u5B8C\u6574\u987A\u5E8F\u89C1\u547D\u4EE4\u7A97\u53E3\u3002"
     }
     set lConfirmation "cancel"
-    catch {set lConfirmation [tk_messageBox -type okcancel -default cancel -icon warning \
+    catch {set lConfirmation [::QuickDialogs::Native tk_messageBox -type okcancel -default cancel -icon warning \
         -title "\u91CD\u7F6E\u9875\u7801\u548C\u603B\u9875\u6570" \
         -message "\u672C\u6B21\u4EC5\u91CD\u7F6E\u9875\u7801\uFF08Page Number\uFF09\u548C\u603B\u9875\u6570\uFF08Page Count\uFF09\uFF0C\u4E0D\u4FEE\u6539\u5668\u4EF6\u4F4D\u53F7\u3002\n\n\u5171 [llength $lPagePlan] \u9875\uFF0C\u65B0\u7684\u9875\u9762\u987A\u5E8F\u5982\u4E0B\u3002$lPreview\n\n\u8BF7\u786E\u8BA4\u5DF2\u5907\u4EFD\u8BBE\u8BA1\u3002\u662F\u5426\u7EE7\u7EED\uFF1F"]}
     if {$lConfirmation != "ok"} {
@@ -1924,19 +2331,27 @@ proc ::PageAutoAnnotate::ResetPageNumbers {} {
     }
 
     set lJournal {}
-    if {[catch {::PageAutoAnnotate::ApplyPageNumbers $lPagePlan [llength $lPagePlan] lJournal} lError]} {
-        set lRestoreFailures [::PageAutoAnnotate::RestorePageNumbers $lJournal]
+    if {[catch {
+        set changedCount [::PageAutoAnnotate::ApplyPageNumbers $lPagePlan [llength $lPagePlan] lJournal]
+    } lError]} {
+        set lRestoreFailures [::TitleBlockSync::RestoreProperties $lJournal]
         catch {Menu "View::Zoom::Redraw"}
-        catch {tk_messageBox -type ok -icon error -title "\u91CD\u7F6E\u9875\u7801\u548C\u603B\u9875\u6570" \
+        catch {::QuickDialogs::Native tk_messageBox -type ok -icon error -title "\u91CD\u7F6E\u9875\u7801\u548C\u603B\u9875\u6570" \
             -message "\u91CD\u7F6E\u9875\u7801\u5931\u8D25\u3002$lError\n\n\u5DF2\u5C1D\u8BD5\u6062\u590D\u539F\u9875\u7801\u548C\u603B\u9875\u6570\uFF0C\u6062\u590D\u5931\u8D25\u9879\u6570\uFF1A$lRestoreFailures\u3002"}
         puts "\u9875\u7801\u91CD\u7F6E\u5931\u8D25\uFF1A$lError \u6062\u590D\u5931\u8D25\u9879\u6570\uFF1A$lRestoreFailures\u3002"
         return
     }
 
+    if {!$changedCount} {
+        puts "\u9875\u7801\u548C\u603B\u9875\u6570\u5DF2\u7B26\u5408\u8981\u6C42\uFF0C\u65E0\u9700\u4FEE\u6539\u3002"
+        catch {::QuickDialogs::Native tk_messageBox -type ok -icon info -title "\u91CD\u7F6E\u9875\u7801\u548C\u603B\u9875\u6570" \
+            -message "\u9875\u7801\u548C\u603B\u9875\u6570\u5DF2\u7B26\u5408\u8981\u6C42\uFF0C\u65E0\u9700\u4FEE\u6539\u3002"}
+        return
+    }
     catch {Menu "View::Zoom::Redraw"}
-    catch {tk_messageBox -type ok -icon info -title "\u91CD\u7F6E\u9875\u7801\u548C\u603B\u9875\u6570" \
-        -message "\u9875\u7801\u548C\u603B\u9875\u6570\u5DF2\u66F4\u65B0\uFF0C\u5171 [llength $lPagePlan] \u9875\u3002\n\u5668\u4EF6\u4F4D\u53F7\u672A\u4FEE\u6539\u3002\n\n\u8BF7\u6838\u5BF9\u7ED3\u679C\u540E\u4FDD\u5B58\u8BBE\u8BA1\u3002"}
-    puts "\u9875\u7801\u91CD\u7F6E\u5B8C\u6210\uFF0C\u5171\u66F4\u65B0 [llength $lPagePlan] \u9875\u3002"
+    catch {::QuickDialogs::Native tk_messageBox -type ok -icon info -title "\u91CD\u7F6E\u9875\u7801\u548C\u603B\u9875\u6570" \
+        -message "\u9875\u7801\u548C\u603B\u9875\u6570\u5DF2\u66F4\u65B0\uFF0C\u5171 $changedCount \u9875\u3002\n\u5668\u4EF6\u4F4D\u53F7\u672A\u4FEE\u6539\u3002\n\n[::OqtSave::Hint $changedCount]"}
+    puts "\u9875\u7801\u91CD\u7F6E\u5B8C\u6210\uFF0C\u5171\u66F4\u65B0 $changedCount \u9875\u3002"
 }
 
 # -----------------------------------------------------------------------------
@@ -1985,7 +2400,7 @@ proc ::SelectedPinNetExport::ChooseOutputFile {} {
     if {[catch {package require Tk}]} {
         return [file join $lInitialDirectory $lInitialFile]
     }
-    set lOutputFile [tk_getSaveFile \
+    set lOutputFile [::QuickDialogs::Native tk_getSaveFile \
         -title "\u5BFC\u51FA\u6240\u9009\u5668\u4EF6\u7684\u5F15\u811A-\u7F51\u7EDC\u8868" \
         -initialdir $lInitialDirectory \
         -initialfile $lInitialFile \
@@ -1995,12 +2410,14 @@ proc ::SelectedPinNetExport::ChooseOutputFile {} {
 }
 
 proc ::SelectedPinNetExport::Run {} {
+    ::OrCADQuickTools::EndToolPick
     variable Busy
     if {$Busy} {return}
     set Busy 1
     set code [catch {Execute} message]
     set Busy 0
     if {$code} {
+        ::OrCADQuickTools::FailedPick
         set logFile [::OrCADQuickTools::TempPath OrCADPinNetExport.log]
         set channel ""
         set details ""
@@ -2012,7 +2429,7 @@ proc ::SelectedPinNetExport::Run {} {
             set channel ""
         }]} {set details "\n\n\u8BCA\u65AD\u65E5\u5FD7\uFF1A\n$logFile"}
         if {$channel ne ""} {catch {close $channel}}
-        catch {tk_messageBox -type ok -icon error -title "\u5BFC\u51FA\u6240\u9009\u5668\u4EF6\u7684\u5F15\u811A-\u7F51\u7EDC\u8868" -message "\u5BFC\u51FA\u5931\u8D25\u3002\n$message$details"}
+        catch {::QuickDialogs::Native tk_messageBox -type ok -icon error -title "\u5BFC\u51FA\u6240\u9009\u5668\u4EF6\u7684\u5F15\u811A-\u7F51\u7EDC\u8868" -message "\u5BFC\u51FA\u5931\u8D25\u3002\n$message$details"}
         puts "\u6240\u9009\u5668\u4EF6\u7684\u5F15\u811A-\u7F51\u7EDC\u8868\u5BFC\u51FA\u5931\u8D25\u3002$message"
     }
 }
@@ -2052,7 +2469,7 @@ proc ::SelectedPinNetExport::Execute {} {
     }
     if {![llength $rows]} {error "\u6240\u9009\u5668\u4EF6\u5747\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u5F15\u811A\u3002"}
     ::OrCADQuickTools::PinNetXlsx::WriteWorkbook $output $rows
-    catch {tk_messageBox -type ok -icon info -title "\u5BFC\u51FA\u6240\u9009\u5668\u4EF6\u7684\u5F15\u811A-\u7F51\u7EDC\u8868" \
+    catch {::QuickDialogs::Native tk_messageBox -type ok -icon info -title "\u5BFC\u51FA\u6240\u9009\u5668\u4EF6\u7684\u5F15\u811A-\u7F51\u7EDC\u8868" \
         -message "\u5BFC\u51FA\u5B8C\u6210\u3002\n\n\u5668\u4EF6\u5355\u5143\uFF1A[llength $parts]\n\u5F15\u811A\uFF1A[llength $rows]\n\u6CA1\u6709\u5F15\u811A\u7684\u5355\u5143\uFF1A$noPins\n\u8DF3\u8FC7\u7684\u5176\u4ED6\u5BF9\u8C61\uFF1A$skipped\n\n\u4FDD\u5B58\u4F4D\u7F6E\uFF1A\n$output"}
     puts "\u6240\u9009\u5668\u4EF6\u7684\u5F15\u811A-\u7F51\u7EDC\u8868\u5BFC\u51FA\u5B8C\u6210\u3002\u5668\u4EF6\u5355\u5143 [llength $parts] \u4E2A\uFF0C\u5F15\u811A [llength $rows] \u4E2A\uFF0C\u65E0\u5F15\u811A\u5355\u5143 $noPins \u4E2A\uFF0C\u8DF3\u8FC7\u5176\u4ED6\u5BF9\u8C61 $skipped \u4E2A\u3002\u4FDD\u5B58\u4F4D\u7F6E\uFF1A$output"
 }
@@ -2066,6 +2483,7 @@ proc ::SelectedPinNetExport::Execute {} {
 namespace eval ::QuickToolsHelp {
     variable MenuName "\u5FEB\u6377\u5DE5\u5177"
     variable ReleaseVersion
+    variable Mirror "https://gitee.com/xiaohang_hw/orcad-capture-quick-tools"
     variable Repository "https://github.com/XiaoHang9527/orcad-capture-quick-tools"
 }
 
@@ -2073,10 +2491,126 @@ proc ::QuickToolsHelp::Enabler {} {
     return 1
 }
 
+# Keep ActionDefinitions literal so Cadence Toolbox can overlay a local profile.
+# Keep newer tools separate from the legacy shortcut rows read by the
+# external profile renderer. All commands share the same runtime registry.
+proc ::OrCADQuickTools::Defaults {} {
+    return [concat [ActionDefinitions] [list \
+        [list "Locate Parts By Reference" "Ctrl+F" "\u6279\u91CF\u4F4D\u53F7\u5B9A\u4F4D" \
+            "::QuickParts::Enabler" "::QuickParts::Locate" "Schematic"] \
+        [list "Select Matching Parts" "" "\u9009\u53D6\u540C\u7C7B\u5668\u4EF6" \
+            "::QuickParts::SimilarEnabler" "::QuickParts::Similar" "Schematic"] \
+        [list "Inspect Physical Nets" "" "\u5168\u8BBE\u8BA1\u7F51\u7EDC\u68C0\u67E5" \
+            "::QuickParts::Enabler" "::NetReview::Open" "Schematic"] \
+        [list "View Last Reference Mapping" "" "\u6700\u8FD1\u4F4D\u53F7\u91CD\u6392\u8BB0\u5F55" \
+            "::QuickParts::Enabler" "::QuickRefPlan::OpenLast" "Schematic"] \
+        [list "Compare External BOM" "" "BOM \u5BF9\u6BD4" \
+            "::QuickParts::Enabler" "::QuickBom::Open" "Schematic"]]]
+}
+proc ::OrCADQuickTools::EffectiveActions {} {
+    variable RejectedKeys
+    set definitions [::OrCADQuickTools::Defaults]
+    if {[info exists ::QuickKeys::Active] && [llength $::QuickKeys::Active]} {
+        set definitions [::QuickKeys::Apply $definitions $::QuickKeys::Active]
+    }
+    if {[array size RejectedKeys]} {
+        set result {}
+        foreach row $definitions {
+            if {[info exists RejectedKeys([lindex $row 0])]} {lset row 1 ""}
+            lappend result $row
+        }
+        return $result
+    }
+    return $definitions
+}
+# Presentation metadata is keyed by callback so a local profile can rebind keys
+# without changing the order, menu ids, icon ids, or the full help descriptions.
+proc ::OrCADQuickTools::Catalog {} {
+    set items {}
+    foreach {id group label command} {
+        navigate   {}       "\u7F51\u7EDC\u5BFC\u822A"             ::NetNavigator::Run
+        signals    {}       "\u539F\u751F Signals"         ::SignalsNavigation::Run
+        locate     "\u5668\u4EF6\u64CD\u4F5C" "\u6279\u91CF\u4F4D\u53F7\u5B9A\u4F4D"         ::QuickParts::Locate
+        similar    "\u5668\u4EF6\u64CD\u4F5C" "\u9009\u53D6\u540C\u7C7B\u5668\u4EF6"         ::QuickParts::Similar
+        ncadd      "\u5668\u4EF6\u64CD\u4F5C" "\u6DFB\u52A0 NC \u6807\u8BB0"         ::NCValuePrefix::Run
+        ncremove   "\u5668\u4EF6\u64CD\u4F5C" "\u79FB\u9664 NC \u6807\u8BB0"         ::NCValuePrefix::Remove
+        offpage    "\u5668\u4EF6\u64CD\u4F5C" "\u5207\u6362\u8DE8\u9875\u7B26\u65B9\u5411"       ::OrCADQuickTools::ToggleOffPage
+        fix        "\u4F4D\u53F7\u7BA1\u7406" "\u4FEE\u6B63\u6240\u9009\u4F4D\u53F7"         ::PageReferenceFix::Run
+        page       "\u4F4D\u53F7\u7BA1\u7406" "\u91CD\u6392\u5F53\u524D\u9875\u4F4D\u53F7"       ::PageAutoAnnotate::RunCurrent
+        allpages   "\u4F4D\u53F7\u7BA1\u7406" "\u91CD\u6392\u5168\u90E8\u9875\u4F4D\u53F7"       ::PageAutoAnnotate::RunAll
+        refmap     "\u4F4D\u53F7\u7BA1\u7406" "\u6700\u8FD1\u4F4D\u53F7\u91CD\u6392\u8BB0\u5F55"     ::QuickRefPlan::OpenLast
+        replace    "\u4F4D\u53F7\u7BA1\u7406" "\u6846\u9009\u590D\u5236\uFF08\u8986\u76D6\uFF09"     ::ReferenceCopy::ToggleReplace
+        accumulate "\u4F4D\u53F7\u7BA1\u7406" "\u6846\u9009\u590D\u5236\uFF08\u8DE8\u9875\u7D2F\u52A0\uFF09" ::ReferenceCopy::ToggleAdd
+        title      "\u9875\u9762\u7BA1\u7406" "\u540C\u6B65\u6240\u6709\u9875\u6807\u9898\u680F"     ::TitleBlockSync::Run
+        numbers    "\u9875\u9762\u7BA1\u7406" "\u91CD\u7F6E\u9875\u7801\u4E0E\u603B\u9875\u6570"     ::PageAutoAnnotate::RunPageNumbers
+        pins       "\u6570\u636E\u5BFC\u51FA" "\u6240\u9009\u5668\u4EF6\u5F15\u811A\u7F51\u7EDC\u8868"   ::SelectedPinNetExport::Run
+        allpins    "\u6570\u636E\u5BFC\u51FA" "\u5168\u8BBE\u8BA1\u5F15\u811A\u7F51\u7EDC\u8868"     ::DesignPinNetExport::Run
+        inspect    "\u8BBE\u8BA1\u68C0\u67E5" "\u5168\u8BBE\u8BA1\u7F51\u7EDC\u68C0\u67E5"       ::NetReview::Open
+        bom        "\u8BBE\u8BA1\u68C0\u67E5" "BOM \u5BF9\u6BD4"             ::QuickBom::Open
+        toolbar    {}       "\u663E\u793A\u5FEB\u6377\u5DE5\u5177\u680F"       ::QuickToolbar::Toggle
+        wheel      {}       "\u9F20\u6807\u5BFC\u822A"             ::OrCADQuickTools::ToggleWheelZoom
+        preview    {}       "\u5355\u51FB\u5668\u4EF6\u9884\u89C8\u53C2\u6570"     ::PartPreview::Toggle
+        help       {}       "\u5E2E\u52A9\u4E0E\u8BBE\u7F6E"           ::QuickToolsHelp::Show
+        settings   {}       "\u529F\u80FD\u8BBE\u7F6E"             ::QuickKeys::Show
+    } {
+        set known($command) 1
+        lappend items [list $id $group $label $command]
+    }
+    set i 0
+    foreach action [Defaults] {
+        set command [lindex $action 4]
+        if {![info exists known($command)]} {
+            lappend items [list extra[incr i] "\u5176\u4ED6\u64CD\u4F5C" [lindex $action 2] $command]
+        }
+    }
+    return $items
+}
+proc ::OrCADQuickTools::Checked {id} {
+    switch -- $id {
+        replace - accumulate {return [::QuickToolbar::IsChecked $id]}
+        toolbar {return $::QuickToolbar::Enabled}
+        wheel   {return $::OrCADWheel::Enabled}
+        preview {return $::PartPreview::Enabled}
+        default {return -1}
+    }
+}
+
+proc ::QuickToolsHelp::MenuPath {{target ""}} {
+    variable MenuName
+    set native [expr {[llength [info commands ::QuickMenu::Active]] && [::QuickMenu::Active]}]
+    set path $MenuName
+    if {!$native} {set path "Accessories > $path"}
+    if {$target ne ""} {
+        if {!$native} {
+            foreach row [::OrCADQuickTools::Defaults] {
+                if {$target eq [lindex $row 4]} {return "$path > [lindex $row 2]"}
+            }
+        }
+        foreach item [::OrCADQuickTools::Catalog] {
+            foreach {id group label command} $item break
+            if {$target ne $command} {continue}
+            if {$native && $group ne ""} {append path " > $group"}
+            append path " > $label"
+            break
+        }
+    }
+    return $path
+}
+proc ::QuickToolsHelp::Binding {command} {
+    foreach item [ShortcutItems] {
+        if {[lindex $item 2] eq $command} {
+            if {[lindex $item 0] eq "\u672A\u7ED1\u5B9A"} {return [MenuPath $command]}
+            return [lindex $item 0]
+        }
+    }
+    return [MenuPath]
+}
 proc ::QuickToolsHelp::ShortcutItems {} {
     set items {}
-    foreach definition [::OrCADQuickTools::ActionDefinitions] {
-        lappend items [list [lindex $definition 1] [lindex $definition 2] [lindex $definition 4]]
+    foreach definition [::OrCADQuickTools::EffectiveActions] {
+        set key [lindex $definition 1]
+        if {$key eq ""} {set key "\u672A\u7ED1\u5B9A"}
+        lappend items [list $key [lindex $definition 2] [lindex $definition 4]]
     }
     return $items
 }
@@ -2091,7 +2625,7 @@ proc ::QuickToolsHelp::ShortcutText {} {
     foreach lCommand {::PageAutoAnnotate::RunPageNumbers ::PageAutoAnnotate::RunAll} {
         foreach lItem $lItems {
             if {[lindex $lItem 2] eq $lCommand} {
-                lappend lSteps "[incr lNumberStep]. [lindex $lItem 0]"
+                lappend lSteps "[incr lNumberStep]. [Binding $lCommand]"
                 break
             }
         }
@@ -2099,147 +2633,40 @@ proc ::QuickToolsHelp::ShortcutText {} {
     if {$lNumberStep == 2} {
         append lText "\n\u5982\u9700\u540C\u65F6\u91CD\u7F6E\u9875\u7801\u548C\u6240\u6709\u4F4D\u53F7\uFF0C\u8BF7\u6309\u987A\u5E8F\u6267\u884C\uFF1A\n[join $lSteps \n]"
     }
-    append lText "\n\n\u9F20\u6807\u6EDA\u8F6E\uFF1A\u7ED8\u56FE\u533A\u76F4\u63A5\u7F29\u653E\uFF08\u65E0\u9700 Ctrl\uFF09\n\u6309\u4F4F\u53F3\u952E\u62D6\u52A8\uFF1A\u753B\u5E03\u8DDF\u968F\u9F20\u6807\u79FB\u52A8\uFF0C\u677E\u5F00\u505C\u6B62\nAccessories > \u5FEB\u6377\u5DE5\u5177 > \u9F20\u6807\u5BFC\u822A\u5F00\u5173"
-    append lText "\n\n\u5355\u51FB\u5668\u4EF6\uFF1A\u65E5\u5FD7\u663E\u793A\u53C2\u6570\u3002\nAccessories > \u5FEB\u6377\u5DE5\u5177 > \u5355\u51FB\u5668\u4EF6\u53C2\u6570\u9884\u89C8\u5F00\u5173"
+    append lText "\n\n\u9F20\u6807\u6EDA\u8F6E\uFF1A\u7ED8\u56FE\u533A\u76F4\u63A5\u7F29\u653E\uFF08\u65E0\u9700 Ctrl\uFF09\n\u6309\u4F4F\u53F3\u952E\u62D6\u52A8\uFF1A\u753B\u5E03\u8DDF\u968F\u9F20\u6807\u79FB\u52A8\uFF0C\u677E\u5F00\u505C\u6B62\n[MenuPath ::OrCADQuickTools::ToggleWheelZoom]"
+    append lText "\n\n\u5355\u51FB\u5668\u4EF6\uFF1A\u65E5\u5FD7\u663E\u793A\u53C2\u6570\u3002\n[MenuPath ::PartPreview::Toggle]"
     return $lText
 }
 
-proc ::QuickToolsHelp::OpenRepository {} {
+proc ::QuickToolsHelp::OpenRepository {{site github}} {
     variable Repository
-    if {[catch {exec rundll32.exe url.dll,FileProtocolHandler $Repository &} message]} {
-        tk_messageBox -type ok -icon error -title "\u8BBF\u95EE\u9879\u76EE" -message "\u65E0\u6CD5\u6253\u5F00\u9879\u76EE\u9875\u9762\u3002\u8BF7\u5728\u6D4F\u89C8\u5668\u4E2D\u8BBF\u95EE\u4EE5\u4E0B\u5730\u5740\u3002\n$Repository\n\n$message"
+    variable Mirror
+    set target $Repository
+    if {$site eq "gitee"} {set target $Mirror}
+    if {[catch {exec rundll32.exe url.dll,FileProtocolHandler $target &} message]} {
+        ::QuickDialogs::Native tk_messageBox -type ok -icon error -title "\u8BBF\u95EE\u9879\u76EE" -message "\u65E0\u6CD5\u6253\u5F00\u9879\u76EE\u9875\u9762\u3002\u8BF7\u5728\u6D4F\u89C8\u5668\u4E2D\u8BBF\u95EE\u4EE5\u4E0B\u5730\u5740\u3002\n$target\n\n$message"
     }
-}
-
-proc ::QuickToolsHelp::BuildWindow {w version} {
-    variable Repository
-    set font {{Microsoft YaHei UI} 10}
-    set keyFont {{Segoe UI} 10 bold}
-    set pad [font measure $font "   "]
-    set height [font metrics $font -linespace]
-    set gap [expr {1 + $height / 14}]
-    toplevel $w -background white
-    wm withdraw $w
-    wm title $w "OrCAD \u5FEB\u6377\u5DE5\u5177"
-    # Capture can hide its Tk root. A transient of a hidden root can stay hidden.
-    if {[winfo viewable .]} {wm transient $w .}
-
-    set view $w.view
-    canvas $view -background white -highlightthickness 0 -yscrollincrement $height
-    set body $view.body
-    frame $body -background white -padx $pad -pady $pad
-    $view create window 0 0 -anchor nw -window $body
-    grid columnconfigure $body 1 -weight 1
-    set row 0
-    foreach item [ShortcutItems] {
-        set key [lindex $item 0]
-        set action [lindex $item 2]
-        set keys($action) $key
-        label $body.key$row -text $key -font $keyFont -fg #1659a3 -bg white
-        label $body.action$row -text [lindex $item 1] -font $font -fg #202936 -bg white
-        grid $body.key$row -row $row -column 0 -sticky w -padx [list 0 $pad] -pady $gap
-        grid $body.action$row -row $row -column 1 -sticky w
-        incr row
-    }
-    if {[info exists keys(::PageAutoAnnotate::RunPageNumbers)] && [info exists keys(::PageAutoAnnotate::RunAll)]} {
-        set order "$keys(::PageAutoAnnotate::RunPageNumbers)  \u2192  $keys(::PageAutoAnnotate::RunAll)"
-        label $body.order -text "\u540C\u65F6\u91CD\u6392\u9875\u7801\u548C\u4F4D\u53F7    $order" -font $font \
-            -anchor w -fg #17497c -bg #edf5ff -padx $pad -pady [expr {2*$gap}]
-        grid $body.order -row $row -columnspan 2 -sticky ew -pady $pad
-        incr row
-    }
-    foreach {gesture description} {
-        \u9F20\u6807\u6EDA\u8F6E "\u76F4\u63A5\u7F29\u653E\u7ED8\u56FE\u533A\uFF08\u65E0\u9700 Ctrl\uFF09"
-        \u6309\u4F4F\u53F3\u952E\u62D6\u52A8 "\u5E73\u79FB\u753B\u5E03\uFF0C\u677E\u5F00\u505C\u6B62"
-        \u5355\u51FB\u5668\u4EF6 "\u5728\u65E5\u5FD7\u7A97\u53E3\u663E\u793A\u5668\u4EF6\u53C2\u6570"
-    } {
-        label $body.key$row -text $gesture -font $font -fg #1659a3 -bg white
-        label $body.action$row -text $description -font $font -fg #202936 -bg white
-        grid $body.key$row -row $row -column 0 -sticky w -padx [list 0 $pad] -pady $gap
-        grid $body.action$row -row $row -column 1 -sticky w
-        incr row
-    }
-    label $body.settings -text "Accessories > \u5FEB\u6377\u5DE5\u5177    \u53EF\u5F00\u5173\u9F20\u6807\u5BFC\u822A\u548C\u5668\u4EF6\u53C2\u6570\u9884\u89C8" \
-        -font {{Microsoft YaHei UI} 9} -bg white -fg #526175
-    grid $body.settings -row $row -columnspan 2 -sticky w -pady [list $gap 0]
-
-    set bar $w.bar
-    frame $bar -bg #f4f6f9 -padx $pad -pady $pad
-    label $bar.link -text $Repository -bg #f4f6f9 -fg #1659a3 -cursor hand2 \
-        -font {{Segoe UI} 9 underline}
-    bind $bar.link <ButtonRelease-1> ::QuickToolsHelp::OpenRepository
-    label $bar.version -text "\u7248\u672C $version" -bg #f4f6f9 -fg #526175 -font $font
-    button $bar.visit -text "\u8BBF\u95EE\u9879\u76EE" -command ::QuickToolsHelp::OpenRepository \
-        -font $font -bg #1659a3 -fg white -activebackground #124a8b -activeforeground white
-    button $bar.close -text "\u5173\u95ED" -command [list destroy $w] -font $font -bg white
-    foreach button [list $bar.visit $bar.close] {
-        $button configure -width 10 -relief flat -pady [expr {2*$gap}] -cursor hand2
-    }
-    grid $bar.link -row 0 -columnspan 3 -sticky w -pady [list 0 $pad]
-    grid $bar.version -row 1 -column 0 -sticky w
-    grid $bar.visit -row 1 -column 1 -padx [list $pad $pad]
-    grid $bar.close -row 1 -column 2
-    grid columnconfigure $bar 0 -weight 1
-    pack $bar -side bottom -fill x
-
-    # Let Tk measure the actual columns and footer, including Windows DPI.
-    update idletasks
-    set width [winfo reqwidth $body]
-    if {[winfo reqwidth $bar] > $width} {set width [winfo reqwidth $bar]}
-    set contentHeight [winfo reqheight $body]
-    set available [expr {[winfo screenheight $w] - [winfo reqheight $bar] - 6*$height}]
-    $view configure -width $width -height [expr {$available < $contentHeight ? $available : $contentHeight}] \
-        -scrollregion [list 0 0 $width $contentHeight]
-    if {$contentHeight > $available} {
-        scrollbar $w.scroll -command [list $view yview]
-        $view configure -yscrollcommand [list $w.scroll set]
-        pack $w.scroll -side right -fill y
-        bind $w <MouseWheel> { .orcadQuickToolsHelp.view yview scroll [expr {%D > 0 ? -3 : 3}] units }
-        bind $w <Prior> [list $view yview scroll -1 pages]
-        bind $w <Next> [list $view yview scroll 1 pages]
-    }
-    pack $view -fill both -expand 1
-    bind $w <Escape> [list destroy $w]
-    bind $w <Return> {if {[winfo class %W] eq "Button"} {%W invoke}}
-    wm resizable $w 0 0
-    update idletasks
-    set x [expr {([winfo screenwidth $w]-[winfo reqwidth $w])/2}]
-    set y [expr {([winfo screenheight $w]-[winfo reqheight $w])/2}]
-    if {$x < 0} {set x 0}
-    if {$y < 0} {set y 0}
-    wm geometry $w +$x+$y
-    wm deiconify $w
-    raise $w
-    focus $bar.close
 }
 
 proc ::QuickToolsHelp::Show {args} {
-    variable ReleaseVersion
-    variable ToolsVersion
-    variable Repository
-    set w .orcadQuickToolsHelp
-    set version "\u672A\u6253\u5305"
-    if {[info exists ReleaseVersion]} {set version $ReleaseVersion}
-    if {[info exists ToolsVersion]} {set version "v$ToolsVersion  \u00B7  $version"}
-    if {[catch {
-        if {[winfo exists $w]} {
-            wm deiconify $w
-            raise $w
-            focus $w.bar.close
-        } else {
-            BuildWindow $w $version
-        }
-    } problem]} {
-        catch {destroy $w}
-        puts "\u5FEB\u6377\u5DE5\u5177\u5E2E\u52A9\u7A97\u53E3\u6253\u5F00\u5931\u8D25\uFF0C\u5DF2\u5207\u6362\u5230\u7B80\u7248\u5E2E\u52A9\u3002$problem"
-        set message "[ShortcutText]\n\n\u7248\u672C $version\n$Repository"
-        if {[tk_dialog $w "OrCAD \u5FEB\u6377\u5DE5\u5177" $message info 1 "\u8BBF\u95EE\u9879\u76EE" "\u5173\u95ED"] eq "0"} {
-            OpenRepository
-        }
+    ::OrCADQuickTools::EndToolPick
+    if {[catch {::QuickKeys::Open keys} reason]} {
+        variable ToolsVersion; variable ReleaseVersion; variable Repository
+        puts "\u5E2E\u52A9\u4E0E\u8BBE\u7F6E\u7A97\u53E3\u65E0\u6CD5\u6253\u5F00\uFF0C\u6539\u7528\u7B80\u7248\u5E2E\u52A9\u3002$reason"
+        set message "[ShortcutText]\n\nv$ToolsVersion  \u00B7  $ReleaseVersion\n$Repository"
+        ::QuickDialogs::Native tk_messageBox -type ok -icon info -title "OrCAD \u5FEB\u6377\u5DE5\u5177" -message $message
     }
 }
 
+# Menus and keyboard commands supersede an armed toolbar action.
+proc ::OrCADQuickTools::FailedPick {} {
+    if {[llength [info commands ::QuickPick::Cancel]]} {::QuickPick::Cancel}
+}
+proc ::OrCADQuickTools::EndToolPick {} {
+    if {[llength [info commands ::QuickPick::Interrupt]]} {::QuickPick::Interrupt}
+}
 proc ::QuickToolsHelp::Invoke {pCommand args} {
+    ::OrCADQuickTools::EndToolPick
     if {[llength [info commands $pCommand]] > 0} {
         uplevel #0 [list $pCommand]
     }
@@ -2254,11 +2681,19 @@ proc ::QuickToolsHelp::AddOneMenuItem {pLabel pCommand} {
 }
 
 proc ::QuickToolsHelp::AddAccessoryMenus {args} {
-    foreach lItem [::QuickToolsHelp::ShortcutItems] {
-        ::QuickToolsHelp::AddOneMenuItem "[lindex $lItem 1]    [lindex $lItem 0]" [lindex $lItem 2]
+    # Never create a second entry under Accessories for a verified menu.
+    if {[llength [info commands ::QuickMenu::Active]] && [::QuickMenu::Active]} {return}
+    foreach item [::OrCADQuickTools::Catalog] {
+        foreach {id group label command} $item break
+        set short($command) $label
     }
-    ::QuickToolsHelp::AddOneMenuItem "\u9F20\u6807\u5BFC\u822A\u5F00\u5173\uFF08\u6EDA\u8F6E\u7F29\u653E/\u53F3\u952E\u5E73\u79FB\uFF09" "::OrCADQuickTools::ToggleWheelZoom"
-    ::QuickToolsHelp::AddOneMenuItem "\u5355\u51FB\u5668\u4EF6\u53C2\u6570\u9884\u89C8\u5F00\u5173" "::PartPreview::Toggle"
+    foreach item [ShortcutItems] {
+        foreach {key description command} $item break
+        AddOneMenuItem "$description    $key" $command
+    }
+    foreach command {::QuickToolbar::Toggle ::QuickKeys::Show ::OrCADQuickTools::ToggleWheelZoom ::PartPreview::Toggle} {
+        AddOneMenuItem $short($command) $command
+    }
 }
 
 # =============================================================================
@@ -2271,10 +2706,10 @@ proc ::OrCADQuickTools::ValidateActions {definitions} {
     foreach definition $definitions {
         if {[llength $definition] != 6} {error "\u5FEB\u6377\u64CD\u4F5C\u914D\u7F6E\u5E94\u5305\u542B 6 \u4E2A\u5B57\u6BB5\u3002\u8BF7\u68C0\u67E5 $definition\u3002"}
         foreach {name key label enabler command context} $definition break
-        if {$name eq "" || $key eq "" || $label eq ""} {error "\u8BF7\u4E3A\u5FEB\u6377\u64CD\u4F5C\u586B\u5199\u540D\u79F0\u3001\u5FEB\u6377\u952E\u548C\u663E\u793A\u6587\u5B57\u3002"}
+        if {$name eq "" || $label eq ""} {error "\u8BF7\u4E3A\u5FEB\u6377\u64CD\u4F5C\u586B\u5199\u540D\u79F0\u548C\u663E\u793A\u6587\u5B57\u3002"}
         set normalizedKey [string toupper $key]
         if {[info exists names($name)]} {error "\u5FEB\u6377\u64CD\u4F5C\u540D\u79F0\u91CD\u590D\uFF1A$name"}
-        if {[info exists keys($normalizedKey)]} {error "\u5FEB\u6377\u952E\u91CD\u590D\uFF1A$key"}
+        if {$key ne "" && [info exists keys($normalizedKey)]} {error "\u5FEB\u6377\u952E\u91CD\u590D\uFF1A$key"}
         foreach callback [list $enabler $command] {
             if {![llength [info commands $callback]]} {error "\u672A\u627E\u5230\u5FEB\u6377\u64CD\u4F5C\u5BF9\u5E94\u7684\u547D\u4EE4\uFF1A$callback"}
         }
@@ -2285,8 +2720,9 @@ proc ::OrCADQuickTools::ValidateActions {definitions} {
 
 proc ::OrCADQuickTools::RegisterActions {} {
     variable RegisteredActions
+    variable RejectedKeys
     variable MenuEventsRegistered
-    set definitions [::OrCADQuickTools::ActionDefinitions]
+    set definitions [::OrCADQuickTools::EffectiveActions]
     ::OrCADQuickTools::ValidateActions $definitions
     foreach definition $definitions {
         foreach {name key label enabler command context} $definition break
@@ -2299,7 +2735,20 @@ proc ::OrCADQuickTools::RegisterActions {} {
             }
             continue
         }
-        RegisterAction $name $enabler $key $command $context
+        # Unbound commands remain accessible in menus and on the toolbar.
+        if {$key ne "" && [catch {RegisterAction $name $enabler $key $command $context} reason]} {
+            if {$key eq "Ctrl+F" && $command eq "::QuickParts::Locate" &&
+                [llength [info commands ::QuickFindKey::Host]] && [::QuickFindKey::Host]} {
+                # The drawing-only bridge also handles a native key conflict.
+                set RegisteredActions($name) $binding
+                catch {::QuickToolbar::Trace "Native Find key unavailable; using focused drawing"}
+                continue
+            }
+            # A rejected accelerator must not block the settings menu or later actions.
+            set RejectedKeys($name) $key
+            lset binding 1 ""
+            puts "Capture \u672A\u80FD\u6CE8\u518C $key\uFF08$label\uFF09\u3002\u53EF\u5728\u201C\u5E2E\u52A9\u4E0E\u8BBE\u7F6E\u201D\u4E2D\u6539\u952E\u3002$reason"
+        }
         set RegisteredActions($name) $binding
     }
     # Capture menu-building events are shared; do not unregister these events.
@@ -2313,14 +2762,27 @@ proc ::OrCADQuickTools::RegisterActions {} {
 }
 
 proc ::OrCADQuickTools::Initialize {} {
+    if {[llength [info commands ::QuickPick::Initialize]]} {::QuickPick::Initialize}
+    if {[llength [info commands ::QuickKeys::Initialize]]} {::QuickKeys::Initialize}
     if {[llength [info commands RegisterAction]]} {
         ::OrCADQuickTools::RegisterActions
         set shortcuts {}
-        foreach item [::QuickToolsHelp::ShortcutItems] {lappend shortcuts [lindex $item 0]}
+        foreach item [::OrCADQuickTools::EffectiveActions] {
+            if {[lindex $item 1] ne ""} {lappend shortcuts [lindex $item 1]}
+        }
         puts "OrCAD \u5FEB\u6377\u5DE5\u5177\u5DF2\u52A0\u8F7D\uFF1A[join $shortcuts {, }]"
     }
     ::OrCADWheel::Initialize
+    if {[llength [info commands ::RegisterAction]] && [llength [info commands ::QuickUpdate::Initialize]]} {
+        if {[catch {::QuickUpdate::Initialize} message]} {puts "\u81EA\u52A8\u68C0\u67E5\u66F4\u65B0\u521D\u59CB\u5316\u5931\u8D25\u3002$message"}
+    }
     if {[llength [info commands ::PartPreview::Initialize]]} {
         if {[catch {::PartPreview::Initialize} message]} {puts "\u5355\u51FB\u5668\u4EF6\u53C2\u6570\u9884\u89C8\u4E0D\u53EF\u7528\u3002$message"}
+    }
+    if {[llength [info commands ::QuickToolbar::Initialize]] && [catch {::QuickToolbar::Initialize} message]} {
+        puts "\u5FEB\u6377\u5DE5\u5177\u680F\u521D\u59CB\u5316\u5931\u8D25\u3002$message"
+    }
+    if {[llength [info commands ::RegisterAction]] && [llength [info commands ::QuickMenu::Install]]} {
+        if {[catch {::QuickMenu::Install} message]} {puts "\u9876\u7EA7\u83DC\u5355\u52A0\u8F7D\u5931\u8D25\uFF0C\u8BF7\u4F7F\u7528 Accessories > \u5FEB\u6377\u5DE5\u5177\u3002$message"}
     }
 }

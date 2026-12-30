@@ -498,7 +498,7 @@ proc ::OffPageDirection::Execute {} {
     foreach o [GetSelectedObjects] {
         if {[DboBaseObject_GetObjectType $o] == 38} {set selected([$o GetId $s]) 1}
     }
-    if {![array size selected]} {error "\u8BF7\u9009\u4E2D\u8DE8\u9875\u7B26\u53F7\u672C\u4F53\uFF0C\u518D\u6309 Alt+F5\u3002\u4EC5\u9009\u4E2D\u7F51\u7EDC\u540D\u79F0\u65F6\u65E0\u6CD5\u5207\u6362\u65B9\u5411\u3002"}
+    if {![array size selected]} {error "\u8BF7\u9009\u4E2D\u8DE8\u9875\u7B26\u53F7\u672C\u4F53\uFF0C\u518D\u4F7F\u7528 [::QuickToolsHelp::Binding ::OrCADQuickTools::ToggleOffPage]\u3002\u4EC5\u9009\u4E2D\u7F51\u7EDC\u540D\u79F0\u65F6\u65E0\u6CD5\u5207\u6362\u65B9\u5411\u3002"}
     set design [$page GetContainingLib]
     set pages [Pages $design]
     set plan {}
@@ -543,8 +543,9 @@ proc ::OffPageDirection::Execute {} {
             set inFlight 0
             incr changed
         }
-        Check [$page MarkModified] MarkModified
-        DboTclHelper_sEvalPage $page
+        # Each replacement has been evaluated and verified. Register the
+        # entire page once, while the journal can still undo a staging error.
+        ::OqtSave::Stage [list $page]
     } message]
     if {$code} {
         set details $::errorInfo
@@ -581,13 +582,14 @@ proc ::OffPageDirection::Run {} {
     set Busy 1
     set code [catch {
         set LogFile [::OrCADQuickTools::TempPath OrCADOffPageToggle.log]
-        Log "--- [clock format [clock seconds]] version=0.2.5 ---" "\u5F00\u59CB\u68C0\u67E5\u6240\u9009\u7B26\u53F7\u3002"
+        Log "--- [clock format [clock seconds]] version=0.2.6 ---" "\u5F00\u59CB\u68C0\u67E5\u6240\u9009\u7B26\u53F7\u3002"
         Execute
     } message]
     set Busy 0
     if {$code} {
+        if {[llength [info commands ::QuickPick::Cancel]]} {::QuickPick::Cancel}
         catch {Log "ERROR: $message\n$::errorInfo" "$message"}
-        tk_messageBox -type ok -icon error -title "\u5207\u6362\u8DE8\u9875\u7B26\u53F7\u65B9\u5411 - Alt+F5" \
+        ::QuickDialogs::Native tk_messageBox -type ok -icon error -title "\u5207\u6362\u8DE8\u9875\u7B26\u53F7\u65B9\u5411 - [::QuickToolsHelp::Binding ::OrCADQuickTools::ToggleOffPage]" \
             -message "\u8DE8\u9875\u7B26\u53F7\u65B9\u5411\u5207\u6362\u672A\u5B8C\u6210\u3002\n$message\n\n\u8BCA\u65AD\u65E5\u5FD7\n$LogFile"
     }
 }

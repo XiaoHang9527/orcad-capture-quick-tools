@@ -1,9 +1,10 @@
 # Assemble readable Tcl modules into one Capture autoload entry.
 [CmdletBinding()]
-param([switch]$Check, [switch]$ListModules, [switch]$PrintVersion)
+param([switch]$Check, [switch]$ListModules, [switch]$PrintVersion, [switch]$PrintToolsVersion)
 $ErrorActionPreference = 'Stop'
-$releaseVersion = '2026.12.28'
-$quickToolsVersion = '0.26.7'
+$releaseVersion = '2026.12.30'
+$quickToolsVersion = '0.41.0'
+if ($PrintToolsVersion) { $quickToolsVersion; return }
 if ($PrintVersion) { $releaseVersion; return }
 $modules = @(
     @{ File = 'OrCADQuickTools.core.tcl'; Title = '01 CORE / ACTION REGISTRY / EDITING OPERATIONS / HELP' },
@@ -13,6 +14,22 @@ $modules = @(
     @{ File = 'OrCADPartPreview.tcl'; Title = '05 READ-ONLY PART CLICK PREVIEW / CONFIGURABLE FIELDS' },
     @{ File = 'OrCADDesignPinNetExport.tcl'; Title = '06 ALL-DESIGN PIN-NET EXPORT' }
     @{ File = 'OrCADNetNavigator.tcl'; Title = '07 SCHEMATIC NET NAVIGATOR' }
+    @{ File = 'OrCADReferenceCopy.tcl'; Title = '08 SELECTION REFERENCE COPY' }
+    @{ File = 'OrCADToolbarIcons.tcl'; Title = '09 NATIVE TOOLBAR ICONS' }
+    @{ File = 'OrCADNativeToolbar.tcl'; Title = '10 NATIVE CAPTURE TOOLBAR' }
+    @{ File = 'OrCADShortcutSettings.tcl'; Title = '11 USER SHORTCUT SETTINGS' }
+    @{ File = 'OrCADToolbarPalette.tcl'; Title = '12 CAPTURE TOOLBAR FALLBACK' }
+    @{ File = 'OrCADHelpCenter.tcl'; Title = '13 HELP AND SETTINGS' }
+    @{ File = 'OrCADQuickMenu.tcl'; Title = '14 CAPTURE TOP-LEVEL MENU' }
+    @{ File = 'OrCADQuickUpdate.tcl'; Title = '15 UPDATE NOTICES, VERIFIED DOWNLOAD AND SIGNED UPGRADE' }
+    @{ File = 'OrCADToolPick.tcl'; Title = '16 TOOLBAR TARGET PICKING AND CONTINUOUS MODE' }
+    @{ File = 'OrCADQuickTable.tcl'; Title = '17 VIRTUAL RESULTS TABLE' }
+    @{ File = 'OrCADPartFinder.tcl'; Title = '18 REFERENCE LOCATOR AND SIMILAR PARTS' }
+    @{ File = 'OrCADQuickReports.tcl'; Title = '19 READ-ONLY XLSX REPORTS' }
+    @{ File = 'OrCADNetReview.tcl'; Title = '20 PHYSICAL NET CHECKS' }
+    @{ File = 'OrCADReferencePlan.tcl'; Title = '21 REFERENCE MAPPING PREVIEW AND SESSION RECEIPT' }
+    @{ File = 'OrCADWorkspace.tcl'; Title = '22 WORKSPACE PREFERENCES AND DIAGNOSTICS' }
+    @{ File = 'OrCADBomCompare.tcl'; Title = '23 READ-ONLY BOM COMPARISON' }
 )
 if ($ListModules) { $modules | ForEach-Object { 'src/' + $_.File }; return }
 $manifestPath = Join-Path $PSScriptRoot 'OrCADWheelZoom.manifest'
@@ -24,10 +41,10 @@ $bundle = [System.Text.StringBuilder]::new()
 [void]$bundle.AppendLine('#')
 [void]$bundle.AppendLine('# MODULE INDEX:')
 foreach ($module in $modules) { [void]$bundle.AppendLine('#   ' + $module.Title) }
-[void]$bundle.AppendLine('#   08 INITIALIZATION (runs only after all modules are defined)')
+[void]$bundle.AppendLine('#   24 INITIALIZATION (runs only after all modules are defined)')
 [void]$bundle.AppendLine('#')
 [void]$bundle.AppendLine('# EXTENDING: implement a namespaced command and add one six-field record')
-[void]$bundle.AppendLine('# to ::OrCADQuickTools::ActionDefinitions near the top of module 01.')
+[void]$bundle.AppendLine('# to ::OrCADQuickTools::Defaults in module 01. See EXTENDING.md.')
 [void]$bundle.AppendLine('# Registration, menu and help share that registry. Duplicate keys are rejected.')
 [void]$bundle.AppendLine('# Prefer editing src modules and rebuilding with build_tcl_bundle.ps1.')
 [void]$bundle.AppendLine('# If editing this published file directly, sync edits into src before rebuilding.')
@@ -53,7 +70,7 @@ foreach ($module in $modules) {
     [void]$bundle.AppendLine('')
 }
 [void]$bundle.AppendLine('# ============================================================================')
-[void]$bundle.AppendLine('# 08 INITIALIZATION - keep this after ALL module definitions.')
+[void]$bundle.AppendLine('# 24 INITIALIZATION - keep this after ALL module definitions.')
 [void]$bundle.AppendLine('# ============================================================================')
 [void]$bundle.AppendLine('::OrCADQuickTools::Initialize')
 $outputPath = Join-Path $PSScriptRoot 'OrCADQuickTools.tcl'

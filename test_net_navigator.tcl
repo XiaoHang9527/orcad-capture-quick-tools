@@ -1,5 +1,7 @@
 # Standalone Tcl only. Model two connected pages and a disjoint same-name net.
-source [file join [file dirname [info script]] OrCADQuickTools.tcl]
+set entry [file join [file dirname [info script]] OrCADQuickTools.tcl]
+if {[info exists ::env(ORCAD_BUNDLE_TEST_ENTRY)]} {set entry $::env(ORCAD_BUNDLE_TEST_ENTRY)}
+source $entry
 proc assert {test message} {if {![uplevel 1 [list expr $test]]} {error $message}}
 set ::active page3
 set ::selection wire
@@ -9,7 +11,7 @@ set ::IterDefs_SCHEMATICS 1
 proc GetSelectedObjects {} {return $::selection}
 proc IsSchematicViewActive {} {return 1}
 proc GetActivePage {} {return $::active}
-proc DboBaseObject_GetObjectType {object} {return 20}
+proc DboBaseObject_GetObjectType {object} {if {[string match part* $object]} {return 13}; return 20}
 proc DboViewToDboSchematic {view} {return $view}
 proc DboState {} {return status}
 proc status {method} {return 1}
@@ -34,8 +36,13 @@ array set ::values {
     group,NewNetsIter {n19 n3}
     n3,GetOwner page3
     n19,GetOwner page19
-    n3,NewPortInstsIter {pin10 pin2}
-    n19,NewPortInstsIter pin1
+    page3,NewPartInstsIter part3
+    page19,NewPartInstsIter part19
+    part3,NewPinsIter {pin10 pin2}
+    part19,NewPinsIter pin1
+    pin1,GetNet n19
+    pin2,GetNet n3
+    pin10,GetNet n3
     n19,NewOffPageConnectorsIter connector
     n3,NewOffPageConnectorsIter {}
     n3,NewWiresIter wire
@@ -88,6 +95,7 @@ proc SelectObjectById {id} {
     lappend ::calls $id
 }
 proc ZoomSelection {} {lappend ::calls zoom}
+if {[info exists ::navigationFixture]} {return}
 set data [::NetNavigator::Query [::SignalsNavigation::SelectedWire]]
 foreach {origin rows} $data break
 assert {[llength $rows] == 5 && [lindex $origin 4] eq {DATA[0]}} "Incorrect scope or name"
@@ -102,7 +110,7 @@ set ::calls {}
 set ::library anotherDesign
 assert {[catch {::NetNavigator::Navigate $origin [lindex $rows 2]}]} "Switched design accepted"
 set ::library design
-set ::values(n19,NewPortInstsIter) {}
+set ::values(part19,NewPinsIter) {}
 assert {[catch {::NetNavigator::Navigate $origin [lindex $rows 2]}]} "Stale pin accepted"
 assert {![llength $::calls]} "Stale navigation changed selection"
 puts "PASS: direct schematic membership, ordering, selection, zoom and stale-result checks"

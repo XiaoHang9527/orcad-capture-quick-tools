@@ -127,12 +127,36 @@ proc ::PartPreview::Flush {} {
 
 proc ::PartPreview::NeedsCallback {command args} {
     variable Enabled; variable Busy
+    if {[info exists ::QuickPick::Busy] && $::QuickPick::Busy} {return 0}
+    if {[info exists ::QuickPick::Tail] && [llength $::QuickPick::Tail] && $command eq "OnLButtonDown"} {return 1}
+    if {[info exists ::QuickPick::Tool] && $::QuickPick::Tool ne ""} {
+        return [expr {!$Busy && [lsearch -exact {OnLButtonDown OnLButtonUp SelectBlock Escape OnEscape OnCancel Cancel OnCancelMode} $command] >= 0}]
+    }
+    if {[info exists ::ReferenceCopy::Mode] && $::ReferenceCopy::Mode ne "off" &&
+        ($command eq "OnLButtonDown" || $command eq "OnLButtonUp" || $command eq "SelectBlock")} {
+        return [expr {!$Busy && !$::ReferenceCopy::Busy}]
+    }
     return [expr {$Enabled && !$Busy && $command eq "OnLButtonUp"}]
 }
 
 proc ::PartPreview::OnCommand {command args} {
-    variable Pending
+    variable Pending; variable Enabled; variable LastSignature
     if {![NeedsCallback $command]} {return}
+    if {[info exists ::QuickPick::Tool] && $::QuickPick::Tool ne ""} {
+        if {[catch {::QuickPick::OnCommand $command} message]} {
+            ::QuickPick::Cancel
+            ::OrCADQuickTools::Log "\u5DF2\u53D6\u6D88\u5DE5\u5177\u64CD\u4F5C\u3002$message"
+        }
+        set LastSignature ""
+        return
+    }
+    if {[info exists ::QuickPick::Tail] && [::QuickPick::ConsumeTail $command]} {return}
+    # Use the existing Capture listener even when click preview is disabled.
+    if {[info exists ::ReferenceCopy::Mode] && $::ReferenceCopy::Mode ne "off"} {
+        if {$Pending ne ""} {after cancel $Pending; set Pending ""}
+        if {[::ReferenceCopy::OnCommand $command]} {set LastSignature ""; return}
+        if {!$Enabled || $command ne "OnLButtonUp"} {return}
+    }
     # Do not read DB objects inside Capture's mouse handler. Collapse a burst
     # of callbacks into one current-selection read after the command completes.
     if {$Pending ne ""} {after cancel $Pending}

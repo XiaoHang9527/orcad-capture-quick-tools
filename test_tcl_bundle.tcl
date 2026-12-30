@@ -26,15 +26,17 @@ assert {[string first "\u4FEE\u6539\u8BBE\u8BA1\u524D\u8BF7\u5907\u4EFD" [::Quic
 assert {[string first "\u8DE8\u9875\u66FF\u6362\u6062\u590D\u5931\u8D25\u65F6\u52FF\u4FDD\u5B58" [::QuickToolsHelp::ShortcutText]] < 0} "Supplemental recovery guidance must not appear in help"
 assert {[string first "\u4F5C\u8005\uFF1A" [::QuickToolsHelp::ShortcutText]] < 0} "Author name must not appear in help"
 assert {[string first "XiaoHang_Sky" [::QuickToolsHelp::ShortcutText]] < 0} "Author contact must not appear in help"
-assert {[llength $::registrations] == 16} "Expected thirteen actions, two menu callbacks and one part-preview event"
+assert {[llength $::registrations] == 19} "Expected sixteen actions, two menu callbacks and one shared selection event"
 assert {[lindex [lindex $::registrations end] 0] eq "_cdnOrSchViewCmdComplete"} "Part preview click event missing"
 assert {[string first "\u5355\u51FB\u5668\u4EF6\uFF1A\u65E5\u5FD7\u663E\u793A\u53C2\u6570\u3002" [::QuickToolsHelp::ShortcutText]] >= 0} "Generic part-preview help missing"
 assert {[llength $::unregistrations] == 0} "Do not unregister native accelerators on load"
 set hotkeys {}
-foreach registration [lrange $::registrations 0 12] {lappend hotkeys [lindex $registration 2]}
-assert {$hotkeys eq {Alt+F1 Alt+F2 Alt+F3 Alt+F5 Alt+F6 Alt+Shift+F6 Alt+F7 Alt+F8 Alt+F9 Alt+F10 Alt+R Alt+S Alt+Shift+S}} "Merged hotkeys changed"
-assert {[lindex $::registrations 11 3] eq "::NetNavigator::Run"} "Alt+S must keep independent navigation"
-assert {[lrange [lindex $::registrations 12] 1 end] eq {::SignalsNavigation::Enabler Alt+Shift+S ::SignalsNavigation::Run Schematic}} "Incorrect native Signals registration"
+foreach registration [lrange $::registrations 0 15] {lappend hotkeys [lindex $registration 2]}
+assert {$hotkeys eq {Alt+F1 Alt+F2 Alt+F3 Alt+F5 Alt+F6 Alt+Shift+F6 Alt+F7 Alt+F8 Alt+F9 Alt+F10 Alt+Shift+A Alt+R Alt+Shift+R Alt+S Alt+Shift+S Ctrl+F}} "Merged hotkeys changed"
+assert {[lrange [lindex $::registrations 15] 1 end] eq {::QuickParts::Enabler Ctrl+F ::QuickParts::Locate Schematic}} "Find must only register in schematic context"
+assert {[lindex $::registrations 10 3] eq "::ReferenceCopy::ToggleAdd" && [lindex $::registrations 12 3] eq "::ReferenceCopy::ToggleReplace"} "Reference copy hotkeys"
+assert {[lindex $::registrations 13 3] eq "::NetNavigator::Run"} "Alt+S must keep independent navigation"
+assert {[lrange [lindex $::registrations 14] 1 end] eq {::SignalsNavigation::Enabler Alt+Shift+S ::SignalsNavigation::Run Schematic}} "Incorrect native Signals registration"
 foreach command {::OrCADQuickTools::PinNetXlsx::WriteWorkbook ::OffPageDirection::Run ::OrCADWheel::Toggle ::PartPreview::Toggle ::DesignPinNetExport::Run} {
     assert {[llength [info commands $command]] == 1} "Embedded module missing"
 }
@@ -44,8 +46,10 @@ assert {![file exists [file join [file dirname $entry] OrCADOffPageToggle.tcl]]}
 assert {![file exists [file join [file dirname $entry] OrCADWheelZoom.tcl]]} "Test must exclude separate mouse module"
 assert {![file exists [file join [file dirname $entry] OrCADPartPreview.tcl]]} "Test must exclude separate part-preview module"
 ::QuickToolsHelp::AddAccessoryMenus
-assert {[llength $::menus] == 15} "Expected thirteen shortcuts and two feature switches"
-assert {[lindex $::menus 12 2] eq "::QuickToolsHelp::Invoke ::SignalsNavigation::Run"} "Native Signals menu dispatch missing"
+assert {[llength $::menus] == [llength [::OrCADQuickTools::Defaults]]+4 && [lindex $::menus end-3 2] eq "::QuickToolsHelp::Invoke ::QuickToolbar::Toggle" &&
+        [lindex $::menus end-2 2] eq "::QuickToolsHelp::Invoke ::QuickKeys::Show"} "Expected all tool actions, settings and three feature switches"
+assert {[lindex $::menus 14 2] eq "::QuickToolsHelp::Invoke ::SignalsNavigation::Run"} "Native Signals menu dispatch missing"
+assert {[lindex $::menus 10 2] eq "::QuickToolsHelp::Invoke ::ReferenceCopy::ToggleAdd" && [lindex $::menus 12 2] eq "::QuickToolsHelp::Invoke ::ReferenceCopy::ToggleReplace"} "Reference copy menu dispatch missing"
 
 # Validate extension records and refuse errors before any registration changes.
 set definitions [::OrCADQuickTools::ActionDefinitions]
@@ -62,7 +66,7 @@ assert {[catch {::OrCADQuickTools::ValidateActions [list $missing]}]} "Missing c
 assert {[catch {::OrCADQuickTools::ValidateActions [list [list bad short]]}]} "Short action record accepted"
 rename ::OrCADQuickTools::ActionDefinitions ::OrCADQuickTools::TestOriginalDefinitions
 proc ::OrCADQuickTools::ActionDefinitions {} {return [concat [::OrCADQuickTools::TestOriginalDefinitions] [list $::extra]]}
-assert {[llength [::QuickToolsHelp::ShortcutItems]] == 14} "Extension not shared with help/menu"
+assert {[llength [::QuickToolsHelp::ShortcutItems]] == [llength $definitions]+6} "Extension not shared with help/menu"
 assert {[string first Alt+F12 [::QuickToolsHelp::ShortcutText]] >= 0} "Extension help missing"
 set ::extra $duplicate
 set count [llength $::registrations]
@@ -77,7 +81,7 @@ set ::OrCADWheel::Enabled 1
 set savedTimer [after 300000 {error "Test timer unexpectedly fired"}]
 set ::OrCADWheel::Timer $savedTimer
 source $entry
-assert {[llength $::registrations] == 16 && [llength $::unregistrations] == 0} "Reload changed native accelerators/menu/preview events"
+assert {[llength $::registrations] == 19 && [llength $::unregistrations] == 0} "Reload changed native accelerators/menu/preview events"
 assert {$::OrCADWheel::StateFile eq "saved-state" && $::OrCADWheel::Enabled == 1 && $::OrCADWheel::Timer eq $savedTimer} "Reload reset controller state"
 after cancel $savedTimer
 set ::OrCADWheel::Enabled 0; set ::OrCADWheel::Timer ""
@@ -127,7 +131,7 @@ set writeCode [catch {
 } writeError]
 if {$standalone} {catch {file delete -- $output}}
 if {$writeCode} {error $writeError}
-puts "PASS: two-file loading, thirteen shortcuts, menu/help registry, safe extensions, reload state and XLSX creation"
+puts "PASS: two-file loading, sixteen shortcuts, menu/help registry, safe extensions, reload state and XLSX creation"
 
 # Exercise the actual packaged EXE and pipe protocol against this Tcl PID.
 # It is not Capture and no input hook or design is involved.

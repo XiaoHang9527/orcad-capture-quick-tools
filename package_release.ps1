@@ -5,12 +5,14 @@ param(
     [switch]$RebuildMouseHelper,
     [string]$DeterministicCompiler,
     [switch]$PrepareDownload,
+    [switch]$SignUpdate,
     [switch]$ListSourceFiles,
     [string]$OutputRoot = (Join-Path $PSScriptRoot 'dist')
 )
 $ErrorActionPreference = 'Stop'
 $bundleBuilder = Join-Path $PSScriptRoot 'build_tcl_bundle.ps1'
 $releaseVersion = & $bundleBuilder -PrintVersion
+$toolsVersion = & $bundleBuilder -PrintToolsVersion
 if (-not $ReleaseLabel) { $ReleaseLabel = "$releaseVersion-public" }
 $quickReferenceName = -join (@(0x5FEB,0x6377,0x64CD,0x4F5C,0x901F,0x67E5) | ForEach-Object { [char]$_ })
 $quickReferenceName += '.md' # ASCII script stays readable by Windows PowerShell 5.1.
@@ -19,18 +21,27 @@ if ($ReleaseLabel -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') {
 }
 
 $runtimeNames = @('OrCADQuickTools.tcl', 'OrCADWheelZoom.exe')
+$guideAssets = @('docs/images/shortcuts.png', 'docs/images/settings.png', 'docs/images/layout.png',
+    'docs/images/locator.png', 'docs/images/network.png', 'docs/images/bom.png')
 $modules = @(& $bundleBuilder -ListModules)
-$sourceNames = $modules + @(
+$sourceNames = $modules + $guideAssets + @(
     'OrCADQuickTools.tcl',
-    'OrCADWheelZoom.cs', 'OrCADWheelZoom.manifest',
-    'build_tcl_bundle.ps1', 'build_wheel_zoom.ps1', 'package_release.ps1',
+    'OrCADWheelZoom.cs', 'QuickBomReader.cs', 'QuickUpdate.cs', 'OrCADWheelZoom.manifest',
+    'QuickBaselines.cs', 'QuickUpgrade.cs', 'QuickInstall.cs', 'UpgradeDialog.cs', 'sign_update.ps1',
+    'test_online_upgrade.ps1', 'test_online_upgrade.cs', 'test_quick_install.cs', 'test_upgrade_dialog.cs',
+    'build_tcl_bundle.ps1', 'build_wheel_zoom.ps1', 'build_toolbar_icons.cjs', 'package_release.ps1',
     'test_page_auto_annotate.tcl', 'test_offpage_toggle.tcl', 'test_offpage_session.tcl', 'test_wheel_zoom.tcl', 'test_signals_navigation.tcl', 'test_net_navigator.tcl', 'test_part_preview.tcl', 'test_design_pin_net.tcl',
     'test_wheel_zoom_native.ps1', 'test_wheel_zoom_native.cs',
+    'test_quick_update.cs', 'test_quick_update.tcl', 'test_toolbar_settings.tcl', 'test_tool_pick.tcl', 'test_part_finder.tcl', 'mock_design.tcl', 'test_navigator_ui.tcl', 'test_net_review.tcl', 'test_reference_plan.tcl', 'test_workspace.tcl', 'test_bom_compare.tcl', 'test_bom_reader.cs', 'test_bom_reader.ps1', 'test_cadence_sample.ps1', 'verify_cadence_sample.tcl',
+    'test_nc_persistence.ps1', 'verify_nc_persistence.tcl',
+    'test_edit_persistence.ps1', 'verify_edit_persistence.tcl', 'verify_edit_view.tcl', 'verify_reference_persistence.tcl',
+    'test_reference_copy.tcl', 'test_native_toolbar.tcl', 'test_toolbar_icons.tcl',
+    'test_quick_menu.tcl', 'test_help_center.tcl', 'test_custom_keys.tcl', 'test_shortcut_dialog.tcl', 'test_toolbar_palette.tcl', 'test_dialog_placement.tcl',
     'test_tcl_bundle.ps1', 'test_tcl_bundle.tcl',
     'README.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'EXTENDING.md',
     $quickReferenceName, '.gitattributes', '.gitignore'
 )
-$documentNames = @('README.md', 'CHANGELOG.md', 'EXTENDING.md', $quickReferenceName)
+$documentNames = @('README.md', 'CHANGELOG.md', 'EXTENDING.md', $quickReferenceName) + $guideAssets
 if ($ListSourceFiles) { $sourceNames; return }
 
 if ($PrepareDownload) {
@@ -91,13 +102,20 @@ if ((Get-Item -LiteralPath $runtimeHelper).VersionInfo.FileVersion -ne $expected
     throw 'The helper executable does not match the manifest version. Rebuild it first.'
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'OrCADQuickTools.tcl') -Destination $runtimeRoot
+$baseHash = (Get-FileHash -LiteralPath (Join-Path $runtimeRoot 'OrCADQuickTools.tcl') -Algorithm SHA256).Hash
+if ((Get-Item -LiteralPath $runtimeHelper).VersionInfo.Comments -ne "OQT1:$baseHash" -or
+    ([version]$expectedVersion).ToString(3) -ne $toolsVersion) {
+    throw 'The helper does not match this Tcl build. Rebuild both files together.'
+}
 foreach ($fileName in $sourceNames) {
     $sourceDestination = Join-Path $sourceRoot $fileName
     New-Item -ItemType Directory -Path ([System.IO.Path]::GetDirectoryName($sourceDestination)) -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $fileName) -Destination $sourceDestination
 }
 foreach ($fileName in $documentNames) {
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $fileName) -Destination (Join-Path $packageRoot $fileName)
+    $documentPath = Join-Path $packageRoot $fileName
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($documentPath))
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $fileName) -Destination $documentPath
 }
 
 [string[]]$paths = @(Get-ChildItem -LiteralPath $packageRoot -File -Recurse | ForEach-Object {
@@ -133,6 +151,12 @@ function Write-PackageZip([string]$Root, [string[]]$Entries, [string]$Archive, [
 Write-PackageZip $packageRoot $allEntries $archivePath "OrCADQuickTools-$ReleaseLabel/"
 Write-PackageZip $runtimeRoot $runtimeNames $runtimeArchivePath ''
 $runtimeSha = (Get-FileHash -LiteralPath $runtimeArchivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+$releaseLine = "OQT1 $toolsVersion $releaseVersion $runtimeSha"
+[IO.File]::WriteAllLines((Join-Path $outputRoot "$packageName-latest.txt"), [string[]]@($releaseLine), $utf8)
+if ($PrepareDownload -or $SignUpdate) {
+    $signatureFile = Join-Path $outputRoot "$packageName-latest.sig"
+    & (Join-Path $PSScriptRoot 'sign_update.ps1') -ReleaseLine $releaseLine -OutputPath $signatureFile
+}
 if ($PrepareDownload) {
     $downloads = Join-Path $PSScriptRoot 'downloads'
     New-Item -ItemType Directory -Path $downloads -Force | Out-Null
@@ -148,6 +172,8 @@ if ($PrepareDownload) {
         "$payloadHash  $runtimeName"
     }
     [IO.File]::WriteAllLines((Join-Path $downloads "OrCADQuickTools-$releaseVersion-files.sha256"), [string[]]$payloadHashes, $utf8)
+    Copy-Item -LiteralPath $signatureFile -Destination (Join-Path $downloads 'latest.sig')
+    [IO.File]::WriteAllLines((Join-Path $downloads "latest.txt"), [string[]]@($releaseLine), $utf8)
 }
 Write-Output ('Share package: ' + $archivePath)
 Write-Output ('Two-file install ZIP: ' + $runtimeArchivePath)

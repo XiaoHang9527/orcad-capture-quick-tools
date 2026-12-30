@@ -287,13 +287,16 @@ proc ::OrCADQuickTools::PinNetXlsx::WriteWorkbook {pOutputFile pRows {pTitle {Se
     if {[llength $pRows] == 0} {
         error "\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u5F15\u811A\u6570\u636E\u3002"
     }
+    return [WriteSheet $pOutputFile [BuildSheet $pRows $pTitle] $pTitle "Pin Net"]
+}
+
+proc ::OrCADQuickTools::PinNetXlsx::WriteSheet {pOutputFile lSheetXml pTitle tab} {
     set lOutputDirectory [file dirname $pOutputFile]
     if {![file isdirectory $lOutputDirectory]} {
         error "\u4FDD\u5B58\u76EE\u5F55\u4E0D\u5B58\u5728\uFF1A$lOutputDirectory"
     }
     if {[file isdirectory $pOutputFile]} {error "\u6240\u9009\u8DEF\u5F84\u662F\u6587\u4EF6\u5939\uFF0C\u8BF7\u6307\u5B9A\u6587\u4EF6\u540D\u3002\n$pOutputFile"}
 
-    set lSheetXml [::OrCADQuickTools::PinNetXlsx::BuildSheet $pRows $pTitle]
     set lCreatedUtc [clock format [clock seconds] -gmt true -format "%Y-%m-%dT%H:%M:%SZ"]
 
     set lContentTypes {<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>}
@@ -306,6 +309,10 @@ proc ::OrCADQuickTools::PinNetXlsx::WriteWorkbook {pOutputFile pRows {pTitle {Se
 
     # dc:title is an OPC metadata string, not SpreadsheetML ST_Xstring.
     set lCore [string map [list {Selected Part Pin-Net Table} [::OrCADQuickTools::PinNetXlsx::XmlEscape $pTitle]] $lCore]
+    if {$tab ne "Pin Net"} {
+        set lWorkbook [string map [list {Pin Net} [XmlEscape $tab]] $lWorkbook]
+        set lApp [string map [list {Pin Net} [XmlEscape $tab]] $lApp]
+    }
     set lEntries [list \
         [list {[Content_Types].xml} $lContentTypes] \
         [list {_rels/.rels} $lRootRels] \

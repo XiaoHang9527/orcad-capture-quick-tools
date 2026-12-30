@@ -1,9 +1,11 @@
 // Default: pure policy/ABI tests, no hooks or Capture interaction.
 // Optional --signals-guard-smoke: read-only hook startup/teardown, no UI input.
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using PopupKind = OrCADWheelZoom.PopupKind;
 
 internal static class WheelNativeTests
 {
@@ -19,8 +21,91 @@ internal static class WheelNativeTests
         try { return Run(args); }
         catch (Exception ex) { Console.Error.WriteLine("FAIL: " + ex.Message); return 1; }
     }
+    // Exercise real Windows pipes and a simulated key sample without accessing
+    // a drawing, the keyboard or any Capture process.
+    static void CheckPickPipe(string mode)
+    {
+        string exe = Assembly.GetExecutingAssembly().Location;
+        var start = new ProcessStartInfo(exe, "--test-pick " + mode + " " + Process.GetCurrentProcess().Id) {
+            UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
+            CreateNoWindow = true
+        };
+        using (var process = Process.Start(start)) {
+            try {
+                var first = process.StandardOutput.ReadLineAsync();
+                Equal(first.Wait(5000), true, mode + " ready timeout");
+                string line = first.Result;
+                uint milliseconds;
+                Equal(line != null && line.StartsWith("ready ") &&
+                    UInt32.TryParse(line.Substring(6), out milliseconds) && milliseconds > 0,
+                    true, mode + " double-click interval");
+                if (mode == "eof") process.StandardInput.Close();
+                if (mode == "stop") { process.StandardInput.WriteLine("stop"); process.StandardInput.Flush(); }
+                Equal(process.WaitForExit(2500), true, mode + " exit timeout");
+                Equal(process.ExitCode, 0, mode + " exit code");
+                Equal(process.StandardOutput.ReadToEnd(), mode == "escape" ? "escape" + Environment.NewLine : "",
+                    mode + " exactly one notification on Escape only");
+            } finally {
+                if (!process.HasExited) process.Kill();
+            }
+        }
+    }
+
+    static void CheckFindPipe(bool close)
+    {
+        var start = new ProcessStartInfo(Assembly.GetExecutingAssembly().Location,
+            "--test-find " + Process.GetCurrentProcess().Id) {
+            UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
+            CreateNoWindow = true
+        };
+        using (var process = Process.Start(start)) {
+            try {
+                var ready = process.StandardOutput.ReadLineAsync();
+                Equal(ready.Wait(5000) && ready.Result == "find-priority-ready", true, "Find started");
+                var signal = process.StandardOutput.ReadLineAsync();
+                Equal(signal.Wait(2500) && signal.Result.StartsWith("find-owned ") && signal.Result.Length == 21,
+                    true, "Find event timestamp");
+                if (close) process.StandardInput.Close();
+                else { process.StandardInput.WriteLine("stop"); process.StandardInput.Flush(); }
+                Equal(process.WaitForExit(2500), true, "Find stop");
+                Equal(process.ExitCode, 0, "Find exit");
+                Equal(process.StandardOutput.ReadToEnd(), "", "No Find repeat");
+            } finally {
+                if (!process.HasExited) process.Kill();
+            }
+        }
+    }
     static int Run(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--find-filter-smoke") {
+            // Test process has no configured Capture PID, so this cannot
+            // claim a desktop shortcut, even if the user types during it.
+            for (int i=0; i<3; i++) {
+                using (var filter = new OrCADWheelZoom.FindShortcut()) {
+                    Equal(filter.Start(),true,"Find filter installed");
+                    Equal(filter.Start(),true,"Repeated start");
+                    System.Windows.Forms.Application.DoEvents();
+                    Equal(filter.Take(),false,"No target process");
+                    filter.Dispose();
+                    Equal(filter.Start(),true,"Rearm after disposal");
+                }
+            }
+            Console.WriteLine("PASS: Find filter lifecycle ("+(IntPtr.Size*8)+"-bit), no target or synthetic input");
+            return 0;
+        }
+        if (args.Length == 2 && args[0] == "--test-find") {
+            var find = new OrCADWheelZoom.FindGesture();
+            find.Route(true, true, true, true);
+            find.Route(false, true, true, true);
+            using (var owner = Process.GetProcessById(Int32.Parse(args[1])))
+                OrCADWheelZoom.WatchFind(owner, find.Take);
+            return 0;
+        }
+        if (args.Length == 3 && args[0] == "--test-pick") {
+            using (var owner = Process.GetProcessById(Int32.Parse(args[2])))
+                OrCADWheelZoom.WatchPick(owner, delegate {return args[1] == "escape";});
+            return 0;
+        }
         if (args.Length == 1 && args[0] == "--signals-server-smoke") {
             string root = Path.Combine(Path.GetTempPath(), "OrCADSignalsServerTest-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
@@ -74,6 +159,50 @@ internal static class WheelNativeTests
                 + "-bit); no Capture commands or UI input.");
             return 0;
         }
+        CheckFindPipe(true);
+        CheckFindPipe(false);
+        var gestureFind = new OrCADWheelZoom.FindGesture();
+        for (int bits = 0; bits < 32; bits++) {
+            bool exact = OrCADWheelZoom.FindShortcut.ExactCtrl((bits & 1)!=0, (bits & 2)!=0,
+                (bits & 4)!=0, (bits & 8)!=0, (bits & 16)!=0);
+            Equal(exact, bits == 1, "Only Ctrl; modifier mask " + bits);
+        }
+        Equal(gestureFind.Route(true,false,true,true),false,"Find in another app");
+        Equal(gestureFind.Route(true,true,true,true),false,"Held F not a new press");
+        Equal(gestureFind.Route(false,true,true,true),false,"No intercepted keyup");
+        Equal(gestureFind.Route(true,true,false,true),false,"Plain F or extra modifiers");
+        Equal(gestureFind.Route(true,true,true,true),false,"Modifier change while F held");
+        gestureFind.Route(false,true,false,true);
+        Equal(gestureFind.Route(true,true,true,false),false,"Pass through outside canvas");
+        gestureFind.Route(false,true,false,false);
+        Equal(gestureFind.Take(),false,"No accidental request");
+        for (int i=0; i<100; i++) {
+            Equal(gestureFind.Route(true,true,true,true),true,"Block native accelerator at first keydown");
+            Equal(gestureFind.Route(false,true,false,false),true,"Release after focus change");
+            Equal(gestureFind.Take(),true,"Tap completed before message pump tick");
+            Equal(gestureFind.Take(),false,"Only one dispatch per tap");
+        }
+        Equal(gestureFind.Route(true,true,true,true),true,"Drawing Find");
+        Equal(gestureFind.Take(),true,"Notify immediately");
+        Equal(gestureFind.Route(true,true,true,false),true,"Do not leak repeat into editor");
+        Equal(gestureFind.Route(true,false,true,false),false,"Do not swallow another app's F");
+        Equal(gestureFind.Route(false,false,false,false),false,"Reset after switch");
+        Equal(gestureFind.Take(),false,"No repeat notification");
+        Equal(gestureFind.Route(true,true,true,true),true,"Fresh Find after focus return");
+        Equal(gestureFind.Take(),true,"Find rearmed after release");
+        Equal(OrCADWheelZoom.FindScope(true,0,false,"OrRandomView",0xE900,true),true,"Focused canvas");
+        Equal(OrCADWheelZoom.FindScope(false,0,false,"OrRandomView",0xE900,true),false,"Other frame");
+        Equal(OrCADWheelZoom.FindScope(true,0,false,"Edit",0xE900,true),false,"Editing");
+        Equal(OrCADWheelZoom.FindScope(true,4,false,"OrRandomView",0xE900,true),false,"Menu");
+        Equal(OrCADWheelZoom.FindScope(true,0,true,"OrRandomView",0xE900,true),false,"Drag");
+        Equal(OrCADWheelZoom.FindScope(true,0,false,"OrRandomView",0xE900,false),false,"Outside MDI");
+        Equal(OrCADWheelZoom.FindScope(true,0,false,"OrRandomView",0,true),false,"Not drawing pane");
+        Equal(OrCADWheelZoom.PickEscapePressed(15,15,short.MinValue),true,"foreground Escape");
+        Equal(OrCADWheelZoom.PickEscapePressed(15,14,short.MinValue),false,"other process");
+        Equal(OrCADWheelZoom.PickEscapePressed(0,0,short.MinValue),false,"invalid target");
+        Equal(OrCADWheelZoom.PickEscapePressed(15,15,1),false,"stale Escape");
+        Equal(OrCADWheelZoom.PickEscapePressed(15,15,0),false,"released Escape");
+        foreach (string mode in new string[] {"eof","stop","escape"}) CheckPickPipe(mode);
         Equal(OrCADWheelZoom.SignalsRequestFresh(0),true,"new resident request");
         Equal(OrCADWheelZoom.SignalsRequestFresh(3000),true,"request deadline boundary");
         Equal(OrCADWheelZoom.SignalsRequestFresh(3001),false,"expired resident request");
@@ -88,6 +217,42 @@ internal static class WheelNativeTests
         var leftScreen = new System.Drawing.Rectangle(-1920,0,1920,1080);
         Equal(OrCADWheelZoom.SignalsCoverBounds(leftScreen,-10,50,144),
             new System.Drawing.Rectangle(-550,0,550,1080),"cover clipped to negative-coordinate monitor");
+        // Popup commands use the same Capture DPI space, but only the toolbar
+        // should be constrained to the actual visible part of the application.
+        var work = new OrCADWheelZoom.RECT {L=-1920,T=20,R=0,B=1040};
+        var area = work;
+        var toolbarFrame = new OrCADWheelZoom.RECT {L=-1660,T=130,R=-220,B=857};
+        Equal(OrCADWheelZoom.ClipToolbarArea(ref area,toolbarFrame),true,"toolbar on secondary display");
+        Equal(area,toolbarFrame,"windowed toolbar stays inside Capture, not at monitor edge");
+        area = work;
+        Equal(OrCADWheelZoom.ClipToolbarArea(ref area,new OrCADWheelZoom.RECT {L=-1932,T=-8,R=9,B=1088}),
+            true,"maximized toolbar visible");
+        Equal(area,work,"exclude taskbar and invisible frame margins");
+        area = work;
+        Equal(OrCADWheelZoom.ClipToolbarArea(ref area,new OrCADWheelZoom.RECT {L=-710,T=-80,R=390,B=777}),
+            true,"toolbar frame spanning displays");
+        Equal(area,new OrCADWheelZoom.RECT {L=-710,T=20,R=0,B=777},"use visible frame intersection");
+        foreach (var empty in new OrCADWheelZoom.RECT[] {
+            new OrCADWheelZoom.RECT {L=0,T=40,R=140,B=110},
+            new OrCADWheelZoom.RECT {L=-900,T=1200,R=-300,B=1500},
+            new OrCADWheelZoom.RECT {L=-140,T=8,R=-140,B=200}
+        }) {
+            area = work;
+            Equal(OrCADWheelZoom.ClipToolbarArea(ref area,empty),false,"zero or non-overlapping toolbar area");
+        }
+        string navTitle = "\u7F51\u7EDC\u5BFC\u822A  \u00B7  NET_A";
+        string findTitle = "\u6279\u91CF\u4F4D\u53F7\u5B9A\u4F4D \u00B7 OrCAD Quick Tools";
+        Equal(OrCADWheelZoom.PopupTitleMatches(PopupKind.Toolbar,"OrCAD Quick Tools"),true,"toolbar title");
+        Equal(OrCADWheelZoom.PopupTitleMatches(PopupKind.Navigator,navTitle),true,"navigator title");
+        Equal(OrCADWheelZoom.PopupTitleMatches(PopupKind.Navigator,"OrCAD Quick Tools"),false,"navigator does not own toolbar");
+        Equal(OrCADWheelZoom.PopupTitleMatches(PopupKind.Navigator,findTitle),false,"navigator does not own finder");
+        Equal(OrCADWheelZoom.PopupTitleMatches(PopupKind.Finder,findTitle),true,"finder title");
+        foreach (string title in new string[] {null,"","OrCAD Quick Tools",navTitle,findTitle+" ", "X"+findTitle,
+            "\u9009\u53D6\u540C\u7C7B\u5668\u4EF6 \u00B7 OrCAD Quick Tools"})
+            Equal(OrCADWheelZoom.PopupTitleMatches(PopupKind.Finder,title),false,"finder requires exact title");
+        foreach (string title in new string[] {null,"","OrCAD Quick Tools ","OrCAD Quick Tools - Help",
+            "OrCAD Quick Tools settings","Other OrCAD Quick Tools","ORCAD QUICK TOOLS",navTitle,findTitle})
+            Equal(OrCADWheelZoom.PopupTitleMatches(PopupKind.Toolbar,title),false,"toolbar requires exact title");
         Equal(OrCADWheelZoom.SignalsLookupPause(150),30,"bounded slower fallback retry");
         uint[] order = OrCADWheelZoom.SignalsObjectOrder(unchecked((uint)-3));
         Equal(order.Length,3,"cached object category never removes fallback");

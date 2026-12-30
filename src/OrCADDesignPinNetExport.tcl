@@ -124,10 +124,11 @@ proc ::DesignPinNetExport::ChooseFile {design} {
     }
     set initial "${base}_All_Part_Pin_Net_[clock format [clock seconds] -format %Y%m%d_%H%M%S].xlsx"
     package require Tk
-    return [tk_getSaveFile -title $Title -initialdir $directory -initialfile $initial \
+    return [::QuickDialogs::Native tk_getSaveFile -title $Title -initialdir $directory -initialfile $initial \
         -defaultextension .xlsx -filetypes [list [list "Excel \u5DE5\u4F5C\u7C3F" .xlsx] [list "\u6240\u6709\u6587\u4EF6" *]]]
 }
 proc ::DesignPinNetExport::Run {args} {
+    if {[llength [info commands ::QuickPick::Interrupt]]} {::QuickPick::Interrupt}
     variable Busy
     variable Title
     if {$Busy} {return}
@@ -147,12 +148,12 @@ proc ::DesignPinNetExport::Run {args} {
     set Busy 0
     if {$code} {
         puts "\u5168\u8BBE\u8BA1\u5F15\u811A-\u7F51\u7EDC\u8868\u5BFC\u51FA\u5931\u8D25\uFF1A$message"
-        catch {tk_messageBox -type ok -icon error -title $Title -message "\u5BFC\u51FA\u5931\u8D25\u3002\n\n$message"}
+        catch {::QuickDialogs::Native tk_messageBox -type ok -icon error -title $Title -message "\u5BFC\u51FA\u5931\u8D25\u3002\n\n$message"}
     } elseif {$output eq ""} {
         puts "\u5DF2\u53D6\u6D88\u5BFC\u51FA\u5168\u8BBE\u8BA1\u5F15\u811A-\u7F51\u7EDC\u8868\u3002"
     } else {
         puts "\u5168\u8BBE\u8BA1\u5F15\u811A-\u7F51\u7EDC\u8868\u5BFC\u51FA\u5B8C\u6210\uFF1A\u5171 $stats(pages) \u9875\u3001$stats(parts) \u4E2A\u5668\u4EF6\u5355\u5143\u3001$stats(pins) \u4E2A\u5F15\u811A\u3002\u65E0\u5F15\u811A\u5355\u5143 $stats(noPins) \u4E2A\uFF0C\u8DF3\u8FC7\u5176\u4ED6\u5BF9\u8C61 $stats(skipped) \u4E2A\u3002\u6587\u4EF6\uFF1A$output"
-        catch {tk_messageBox -type ok -icon info -title $Title \
+        catch {::QuickDialogs::Native tk_messageBox -type ok -icon info -title $Title \
             -message "\u5BFC\u51FA\u5B8C\u6210\u3002\n\n\u9875\u6570\uFF1A$stats(pages)\n\u5668\u4EF6\u5355\u5143\uFF1A$stats(parts)\n\u5F15\u811A\u6570\uFF1A$stats(pins)\n\u65E0\u5F15\u811A\u7684\u5355\u5143\uFF08\u672A\u5199\u5165\u8868\u683C\uFF09\uFF1A$stats(noPins)\n\u8DF3\u8FC7\u7684\u5176\u4ED6\u5BF9\u8C61\uFF1A$stats(skipped)\n\n\u6587\u4EF6\uFF1A$output"}
     }
 }

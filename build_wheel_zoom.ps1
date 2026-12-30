@@ -13,18 +13,22 @@ $versionDir = Join-Path $env:TEMP ('OrCADWheelVersion-' + [guid]::NewGuid().ToSt
 [void](New-Item -ItemType Directory -Path $versionDir)
 $versionSource = Join-Path $versionDir 'Version.cs'
 try {
+    & (Join-Path $PSScriptRoot 'build_tcl_bundle.ps1') -Check
+    $tclHash = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'OrCADQuickTools.tcl') -Algorithm SHA256).Hash
     @(
         '[assembly: System.Reflection.AssemblyVersion("' + $version + '")]'
         '[assembly: System.Reflection.AssemblyFileVersion("' + $version + '")]'
+        '[assembly: System.Reflection.AssemblyDescription("OQT1:' + $tclHash + '")]'
     ) | Set-Content -LiteralPath $versionSource -Encoding Ascii
     $flags = @('/nologo', '/noconfig', '/target:winexe', '/platform:anycpu', '/optimize+', '/debug-', '/nostdlib+')
-    foreach ($assembly in @('mscorlib', 'System', 'System.Core', 'System.Drawing', 'System.Windows.Forms', 'Accessibility')) {
+    foreach ($assembly in @('mscorlib', 'System', 'System.Core', 'System.Drawing', 'System.Windows.Forms', 'Accessibility', 'System.IO.Compression', 'System.Runtime.Serialization', 'System.Xml')) {
         $flags += '/reference:' + (Join-Path $framework ($assembly + '.dll'))
     }
     if ($DeterministicCompiler) {
         $flags += '/deterministic+', "/pathmap:$versionDir=/_version,$PSScriptRoot=/_src"
     }
-    & $compiler @flags "/win32manifest:$manifest" "/out:$OutputPath" "$PSScriptRoot\OrCADWheelZoom.cs" $versionSource
+    $sources = @('OrCADWheelZoom.cs', 'QuickBomReader.cs', 'QuickUpdate.cs', 'QuickBaselines.cs', 'QuickUpgrade.cs', 'QuickInstall.cs', 'UpgradeDialog.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
+    & $compiler @flags "/win32manifest:$manifest" "/out:$OutputPath" @sources $versionSource
     if ($LASTEXITCODE -ne 0) { throw 'Wheel helper compilation failed.' }
     Write-Output ('Built wheel helper ' + $version + ': ' + $OutputPath)
 } finally {
