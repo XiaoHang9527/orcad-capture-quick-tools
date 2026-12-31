@@ -15,6 +15,7 @@ internal static class QuickUpdate
     internal const string GitHub = "https://raw.githubusercontent.com/XiaoHang9527/orcad-capture-quick-tools/main/downloads/";
     internal const string Gitee = "https://gitee.com/xiaohang_hw/orcad-capture-quick-tools/raw/main/downloads/";
     internal const int MaxZip = 4 * 1024 * 1024, MaxEntry = 8 * 1024 * 1024;
+    internal const int ProbeBudgetMs = 8000, DownloadBudgetMs = 30000;
     const string Number = @"(?:0|[1-9][0-9]{0,5})";
     const string VersionPattern = Number + @"\." + Number + @"\." + Number;
     const string DatePattern = @"[0-9]{4}\.[0-9]{2}\.[0-9]{2}";
@@ -53,14 +54,16 @@ internal static class QuickUpdate
     internal static string Root(string source) { return source == "github" ? GitHub : Gitee; }
     static string ZipName(string date) { return "OrCADQuickTools-" + date + "-runtime.zip"; }
 
+    internal static int RequestBudgetMs(int limit) { return limit > 65536 ? DownloadBudgetMs : ProbeBudgetMs; }
+
     // Read the actual stream under a hard size cap even without Content-Length.
-    internal static byte[] Read(Stream stream, int limit, Stopwatch elapsed)
+    internal static byte[] Read(Stream stream, int limit, Stopwatch elapsed, int budgetMs = ProbeBudgetMs)
     {
         using (var body = new MemoryStream()) {
             byte[] buffer = new byte[16384];
             int n;
             while ((n = stream.Read(buffer, 0, buffer.Length)) != 0) {
-                if (elapsed != null && elapsed.ElapsedMilliseconds > 8000) throw new Failure("NETWORK");
+                if (elapsed != null && elapsed.ElapsedMilliseconds > budgetMs) throw new Failure("NETWORK");
                 if (body.Length + n > limit) throw new InvalidDataException();
                 body.Write(buffer, 0, n);
             }
@@ -93,25 +96,26 @@ internal static class QuickUpdate
     // its optional Gitee redirect share a single request time budget.
     internal static byte[] Fetch(string url, int limit)
     {
+        int budgetMs = RequestBudgetMs(limit);
         var elapsed = Stopwatch.StartNew();
         var address = new Uri(url);
         for (int hop = 0; hop < 2; hop++) {
             Uri next;
-            byte[] body = FetchOnce(address, limit, elapsed, out next);
+            byte[] body = FetchOnce(address, limit, elapsed, budgetMs, out next);
             if (next == null) return body;
             address = next;
         }
         throw new Failure("NETWORK");
     }
-    static byte[] FetchOnce(Uri address, int limit, Stopwatch elapsed, out Uri next)
+    static byte[] FetchOnce(Uri address, int limit, Stopwatch elapsed, int budgetMs, out Uri next)
     {
         next = null;
         var request = (HttpWebRequest)WebRequest.Create(address);
         request.AllowAutoRedirect = false;
-        int remaining = 8000 - (int)elapsed.ElapsedMilliseconds;
+        int remaining = budgetMs - (int)elapsed.ElapsedMilliseconds;
         if (remaining <= 0) throw new Failure("NETWORK");
-        request.Timeout = Math.Min(5500, remaining);
-        request.ReadWriteTimeout = Math.Min(4000, remaining);
+        request.Timeout = Math.Min(limit > 65536 ? 10000 : 5500, remaining);
+        request.ReadWriteTimeout = Math.Min(limit > 65536 ? 15000 : 4000, remaining);
         request.UserAgent = "OrCADQuickTools-Updater";
         request.CachePolicy = new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
         try {
@@ -122,7 +126,7 @@ internal static class QuickUpdate
                 }
                 if (response.StatusCode != HttpStatusCode.OK) throw new Failure("NETWORK");
                 if (response.ContentLength > limit) throw new InvalidDataException();
-                using (var stream = response.GetResponseStream()) return Read(stream, limit, elapsed);
+                using (var stream = response.GetResponseStream()) return Read(stream, limit, elapsed, budgetMs);
             }
         } catch (WebException ex) {
             using (var response = ex.Response as HttpWebResponse) {

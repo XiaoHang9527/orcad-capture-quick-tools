@@ -36,7 +36,7 @@
 # If editing this published file directly, sync edits into src before rebuilding.
 
 namespace eval ::QuickToolsHelp { variable ReleaseVersion 2026.12.31 }
-namespace eval ::QuickToolsHelp { variable ToolsVersion 0.44.0 }
+namespace eval ::QuickToolsHelp { variable ToolsVersion 0.44.1 }
 
 # ============================================================================
 # BEGIN MODULE: 01 CORE / ACTION REGISTRY / EDITING OPERATIONS / HELP
@@ -53,9 +53,9 @@ namespace eval ::QuickToolsHelp { variable ToolsVersion 0.44.0 }
 # Alt+F8: reannotate the current page from left to right, top to bottom.
 # Alt+F9: reannotate all pages by position using existing page numbers.
 # Alt+F10: reset Page Number and Page Count only.
-# Alt+Shift+A: toggle accumulating unique references across selections.
+# Box-select copy (accumulate across pages): unbound by default.
 # Alt+R: move selected misplaced references into the current page range.
-# Alt+Shift+R: toggle copying references from each selection.
+# Box-select copy (replace mode): unbound by default.
 # Alt+S: list connected pins and off-page connectors directly from Capture.
 # Alt+Shift+S: invoke Capture Signals via the selected wire's context menu.
 
@@ -362,13 +362,13 @@ proc ::OrCADQuickTools::ActionDefinitions {} {
         [list "Reset All Page Numbers" "Alt+F10" \
             "\u4EC5\u91CD\u7F6E\u9875\u7801\u548C\u603B\u9875\u6570" \
             "::PageAutoAnnotate::Enabler" "::PageAutoAnnotate::RunPageNumbers" "Schematic"] \
-        [list "Accumulate Selected References Across Pages" "Alt+Shift+A" \
+        [list "Accumulate Selected References Across Pages" "" \
             "\u6846\u9009\u590D\u5236\u4F4D\u53F7\uFF08\u8DE8\u9875\u7D2F\u52A0\u5F00\u5173\uFF09" \
             "::QuickToolsHelp::Enabler" "::ReferenceCopy::ToggleAdd" "Schematic"] \
         [list "Fix Selected Part References To Current Page" "Alt+R" \
             "\u4FEE\u6B63\u6240\u9009\u65B0\u589E\u5668\u4EF6\u4F4D\u53F7\u5230\u5F53\u524D\u9875\u53F7\u6BB5" \
             "::PageReferenceFix::Enabler" "::PageReferenceFix::Run" "Schematic"] \
-        [list "Copy Selected References On Box Selection" "Alt+Shift+R" \
+        [list "Copy Selected References On Box Selection" "" \
             "\u6846\u9009\u590D\u5236\u4F4D\u53F7\uFF08\u8986\u76D6\u6A21\u5F0F\u5F00\u5173\uFF09" \
             "::QuickToolsHelp::Enabler" "::ReferenceCopy::ToggleReplace" "Schematic"] \
         [list "Navigate Schematic Net Connections" "Alt+S" \
@@ -4042,6 +4042,10 @@ proc ::OrCADWheel::Disable {} {
     if {$CheckTimer != ""} {after cancel $CheckTimer; set CheckTimer ""}
     if {$StateFile ne ""} {RequestStop}
     if {[llength [info commands ::QuickFindKey::Start]]} {::QuickFindKey::Start}
+    if {[llength [info commands ::QuickPalette::Visible]] && [::QuickPalette::Visible] &&
+        (![llength [info commands ::QuickFindKey::ToolbarActive]] || ![::QuickFindKey::ToolbarActive])} {
+        ::QuickPalette::StartWatch
+    }
 }
 
 proc ::OrCADWheel::Toggle {} {
@@ -4089,11 +4093,16 @@ proc ::OrCADWheel::Initialize {} {
 # Read-only part preview, Tcl 8.4. No polling, EXE, design writes or global
 # pointer cleanup. Triggered by Capture's native OnLButtonUp completion event.
 namespace eval ::PartPreview {
-    foreach {name value} {Enabled 1 Initialized 0 Registered 0 Pending {} Busy 0 LastSignature {} LastError {}} {
+    foreach {name value} {Enabled 1 Initialized 0 Registered 0 Pending {} Busy 0 LastSignature {} LastError {}
+                          ConfigWindow .oqtPreviewFields ConfigDraft {} ConfigOriginal {}
+                          ConfigCacheKey {} ConfigCacheRows {} ConfigError {}
+                          ScanWindow .oqtPreviewScan ScanRows {} ScanFiltered {}
+                          ScanScope design ScanParts 0 ScanQuery "" ScanShowSystem 0} {
         if {![info exists $name]} {variable $name $value}
     }
     unset name value
     variable Preference [::OrCADQuickTools::PreferencePath part-preview.enabled]
+    variable FieldsPreference [::OrCADQuickTools::PreferencePath part-preview.fields]
 }
 
 # Extension point: label, effective-property aliases (in priority order),
@@ -4174,13 +4183,192 @@ proc ::PartPreview::Emit {message} {
     ::OrCADQuickTools::Log $message
 }
 
+proc ::PartPreview::ParseAliases {text} {
+    set mapped [string map [list "\uFF0C" "," "\r\n" "," "\r" "," "\n" ","] $text]
+    set result {}
+    array set seen {}
+    foreach token [split $mapped ,] {
+        set item [string trim [Clean $token]]
+        if {$item eq "" || [info exists seen($item)]} {continue}
+        set seen($item) 1
+        lappend result $item
+    }
+    return $result
+}
+
+proc ::PartPreview::DefaultConfig {} {
+    set rows {}
+    foreach field [Fields] {
+        foreach {label aliases getter} $field break
+        lappend rows [list 1 $label $aliases $getter]
+    }
+    return $rows
+}
+
+proc ::PartPreview::NormalizeConfig {rows} {
+    set count [llength $rows]
+    if {!$count} {error "\u8BF7\u81F3\u5C11\u4FDD\u7559\u4E00\u4E2A\u5C5E\u6027\u9879\u3002"}
+    if {$count > 50} {error "\u5C5E\u6027\u9879\u6570\u91CF\u4E0D\u80FD\u8D85\u8FC7 50 \u4E2A\u3002"}
+    set result {}
+    set enabledCount 0
+    array set seenLabels {}
+    foreach row $rows {
+        if {[llength $row] != 4} {error "\u5C5E\u6027\u914D\u7F6E\u683C\u5F0F\u65E0\u6548\u3002"}
+        foreach {enabled label rawAliases getter} $row break
+        if {$enabled ne "0" && $enabled ne "1"} {error "\u5C5E\u6027\u542F\u7528\u72B6\u6001\u65E0\u6548\u3002"}
+        set label [string trim [Clean $label]]
+        if {$label eq ""} {error "\u8BF7\u586B\u5199\u663E\u793A\u540D\u79F0\u3002"}
+        if {[string length $label] > 64} {error "\u663E\u793A\u540D\u79F0\u957F\u5EA6\u4E0D\u80FD\u8D85\u8FC7 64 \u4E2A\u5B57\u7B26\u3002"}
+        set key [string tolower $label]
+        if {[info exists seenLabels($key)]} {error "\u663E\u793A\u540D\u79F0\u91CD\u590D\uFF1A$label"}
+        set seenLabels($key) 1
+        set aliases {}
+        array unset seenAliases
+        array set seenAliases {}
+        foreach alias $rawAliases {
+            set item [string trim [Clean $alias]]
+            if {$item eq "" || [info exists seenAliases($item)]} {continue}
+            if {[string length $item] > 128} {error "\u539F\u7406\u56FE\u5C5E\u6027\u540D\u957F\u5EA6\u4E0D\u80FD\u8D85\u8FC7 128 \u4E2A\u5B57\u7B26\u3002"}
+            set seenAliases($item) 1
+            lappend aliases $item
+        }
+        if {![llength $aliases]} {error "\u8BF7\u4E3A\u201C$label\u201D\u586B\u5199\u81F3\u5C11\u4E00\u4E2A\u539F\u7406\u56FE\u5C5E\u6027\u540D\u3002"}
+        if {[llength $aliases] > 20} {error "\u201C$label\u201D\u7684\u5019\u9009\u5C5E\u6027\u540D\u4E0D\u80FD\u8D85\u8FC7 20 \u4E2A\u3002"}
+        if {[lsearch -exact {{} GetReference GetPartValue} $getter] < 0} {
+            error "\u5C5E\u6027\u8BFB\u53D6\u5668\u4E0D\u53D7\u652F\u6301\u3002"
+        }
+        if {$enabled eq "1"} {incr enabledCount}
+        lappend result [list $enabled $label $aliases $getter]
+    }
+    if {!$enabledCount} {error "\u8BF7\u81F3\u5C11\u52FE\u9009\u4E00\u4E2A\u8981\u663E\u793A\u7684\u5C5E\u6027\u3002"}
+    return $result
+}
+
+proc ::PartPreview::ReadConfigText {path} {
+    set channel [open $path r]
+    set failed [catch {
+        fconfigure $channel -encoding utf-8 -translation lf
+        set data [read $channel 65537]
+        if {[string length $data] > 65536} {error "\u5C5E\u6027\u914D\u7F6E\u6587\u4EF6\u8FC7\u5927\u3002"}
+    } reason]
+    close $channel
+    if {$failed} {error $reason}
+    return $data
+}
+
+proc ::PartPreview::WriteConfigFile {path data} {
+    if {$path eq ""} {error "\u627E\u4E0D\u5230\u53EF\u5199\u7684\u7528\u6237\u914D\u7F6E\u76EE\u5F55\u3002"}
+    if {[file isdirectory $path]} {error "\u914D\u7F6E\u8DEF\u5F84\u5DF2\u88AB\u76EE\u5F55\u5360\u7528\u3002"}
+    file mkdir [file dirname $path]
+    set temp "$path.[pid]-[clock clicks].tmp"
+    set channel [open $temp {WRONLY CREAT EXCL}]
+    if {[catch {
+        fconfigure $channel -encoding utf-8 -translation lf
+        puts -nonewline $channel $data
+        close $channel; set channel ""
+        if {[ReadConfigText $temp] ne $data} {error "\u4FDD\u5B58\u540E\u6821\u9A8C\u5931\u8D25\u3002"}
+        file rename -force $temp $path
+    } reason]} {
+        if {$channel ne ""} {catch {close $channel}}
+        catch {file delete -- $temp}
+        error $reason
+    }
+}
+
+proc ::PartPreview::ConfigSnapshot {path} {
+    if {$path eq ""} {error "\u627E\u4E0D\u5230\u7528\u6237\u914D\u7F6E\u76EE\u5F55\u3002"}
+    if {![file exists $path]} {return [list absent]}
+    if {![file isfile $path]} {error "\u5C5E\u6027\u914D\u7F6E\u6587\u4EF6\u8DEF\u5F84\u5F02\u5E38\u3002"}
+    return [list exists [ReadConfigText $path]]
+}
+
+proc ::PartPreview::DecodeConfig {data} {
+    if {[string length $data] > 65536} {error "\u5C5E\u6027\u914D\u7F6E\u6587\u4EF6\u8FC7\u5927\u3002"}
+    if {[catch {llength $data} size] || $size != 2 || [lindex $data 0] ne "OrCADQuickTools-PreviewFields-1"} {
+        error "\u65E0\u6548\u7684\u5C5E\u6027\u914D\u7F6E\u6587\u4EF6\u3002"
+    }
+    return [NormalizeConfig [lindex $data 1]]
+}
+
+proc ::PartPreview::ConfiguredRows {} {
+    variable FieldsPreference; variable ConfigCacheKey; variable ConfigCacheRows; variable ConfigError
+    if {$FieldsPreference eq "" || ![file exists $FieldsPreference]} {
+        set ConfigCacheKey {}; set ConfigCacheRows {}; set ConfigError ""
+        return [DefaultConfig]
+    }
+    if {[catch {set key [list $FieldsPreference [file mtime $FieldsPreference] [file size $FieldsPreference]]}]} {
+        return [DefaultConfig]
+    }
+    if {$key eq $ConfigCacheKey && [llength $ConfigCacheRows]} {return $ConfigCacheRows}
+    if {[catch {
+        set rows [DecodeConfig [ReadConfigText $FieldsPreference]]
+    } reason]} {
+        if {$reason ne $ConfigError} {
+            catch {puts "\u53C2\u6570\u9884\u89C8\u5C5E\u6027\u914D\u7F6E\u4E0D\u53EF\u7528\uFF0C\u5DF2\u56DE\u9000\u5230\u9ED8\u8BA4\u5B57\u6BB5\u3002$reason"}
+            set ConfigError $reason
+        }
+        set ConfigCacheKey $key
+        set ConfigCacheRows [DefaultConfig]
+        return $ConfigCacheRows
+    }
+    set ConfigError ""
+    set ConfigCacheKey $key
+    set ConfigCacheRows $rows
+    return $rows
+}
+
+proc ::PartPreview::ActiveFields {} {
+    set fields {}
+    foreach row [ConfiguredRows] {
+        foreach {enabled label aliases getter} $row break
+        if {$enabled eq "1"} {lappend fields [list $label $aliases $getter]}
+    }
+    return $fields
+}
+
+proc ::PartPreview::AllFields {} {
+    set fields {}
+    foreach row [ConfiguredRows] {
+        foreach {enabled label aliases getter} $row break
+        lappend fields [list $label $aliases $getter]
+    }
+    return $fields
+}
+
+proc ::PartPreview::InvalidateConfig {} {
+    variable ConfigCacheKey; variable ConfigCacheRows; variable ConfigError; variable LastSignature
+    set ConfigCacheKey {}; set ConfigCacheRows {}; set ConfigError ""; set LastSignature ""
+}
+
+proc ::PartPreview::SaveConfig {rows} {
+    variable FieldsPreference
+    set clean [NormalizeConfig $rows]
+    if {$FieldsPreference eq ""} {error "\u627E\u4E0D\u5230\u53EF\u5199\u7684\u7528\u6237\u914D\u7F6E\u76EE\u5F55\u3002"}
+    if {$clean eq [DefaultConfig]} {
+        if {[file exists $FieldsPreference]} {file delete -- $FieldsPreference}
+    } else {
+        WriteConfigFile $FieldsPreference [list OrCADQuickTools-PreviewFields-1 $clean]
+    }
+    InvalidateConfig
+    return $clean
+}
+
+proc ::PartPreview::ResetConfig {} {
+    variable FieldsPreference
+    if {$FieldsPreference ne "" && [file exists $FieldsPreference]} {
+        file delete -- $FieldsPreference
+    }
+    InvalidateConfig
+    return [DefaultConfig]
+}
+
 proc ::PartPreview::Display {} {
     variable LastSignature
     set identity [Identity]
     if {![llength $identity]} {set LastSignature ""; return}
     set object [lindex $identity 1]
     set lines {}
-    foreach field [Fields] {
+    foreach field [ActiveFields] {
         foreach {label aliases getter} $field break
         set value ""
         foreach alias $aliases {
@@ -4296,6 +4484,646 @@ proc ::PartPreview::Initialize {} {
         set Registered 1
     }
 }
+
+proc ::PartPreview::OpenConfig {} {
+    variable ConfigWindow; variable ConfigDraft; variable ConfigOriginal; variable FieldsPreference
+    set w $ConfigWindow
+    if {[winfo exists $w]} {wm deiconify $w; raise $w; return}
+    if {[catch {set ConfigOriginal [ConfigSnapshot $FieldsPreference]} reason]} {
+        set ConfigOriginal [list absent]
+        set invalid 1
+        set loadError $reason
+    } else {
+        set invalid 0; set loadError ""
+        if {[lindex $ConfigOriginal 0] eq "absent"} {
+            set ConfigDraft [DefaultConfig]
+        } elseif {[catch {set ConfigDraft [DecodeConfig [lindex $ConfigOriginal 1]]} loadError]} {
+            set invalid 1
+            set ConfigDraft [DefaultConfig]
+        }
+    }
+    ::QuickTable::Window $w "\u5668\u4EF6\u53C2\u6570\u9884\u89C8 \u00B7 \u5C5E\u6027\u914D\u7F6E"
+    if {[info exists ::QuickKeys::Window] && [winfo exists $::QuickKeys::Window]} {
+        wm transient $w $::QuickKeys::Window
+    }
+    pack [::QuickTable::Label $w.top.heading "\u52FE\u9009\u8981\u663E\u793A\u7684\u5C5E\u6027" 1] -side left
+    pack [::QuickTable::Button $w.top.scan "\u4ECE\u539F\u7406\u56FE\u8BFB\u53D6" {::PartPreview::OpenScan auto} 1] -side left -padx {10 0}
+    foreach {id name cmd} [list remove "\u5220\u9664" ::PartPreview::RemoveDraft \
+        down "\u4E0B\u79FB" {::PartPreview::MoveDraft 1} \
+        up "\u4E0A\u79FB" {::PartPreview::MoveDraft -1} \
+        toggle "\u663E\u793A / \u9690\u85CF" {::PartPreview::MoveDraft 0}] {
+        pack [::QuickTable::Button $w.top.$id $name $cmd] -side right -padx 3
+    }
+    pack [::QuickTable::Button $w.bar.reset "\u6062\u590D\u9ED8\u8BA4" ::PartPreview::ResetDraft] -side left
+    pack [::QuickTable::Button $w.bar.save "\u4FDD\u5B58\u914D\u7F6E" ::PartPreview::CommitConfig 1] -side right
+    pack [::QuickTable::Button $w.bar.cancel "\u53D6\u6D88" [list destroy $w]] -side right -padx 5
+
+    frame $w.editor -bg #f4f8fc -padx 12 -pady 8
+    label $w.editor.lbl1 -text "\u663E\u793A\u540D\u79F0" -font $::QuickTable::face -bg #f4f8fc -fg #17334f -anchor w
+    entry $w.editor.label -font $::QuickTable::face -width 16 -relief solid -bd 1 -bg white -fg #17334f
+    label $w.editor.lbl2 -text "\u539F\u7406\u56FE\u5C5E\u6027\u540D" -font $::QuickTable::face -bg #f4f8fc -fg #17334f -anchor w
+    entry $w.editor.aliases -font $::QuickTable::face -relief solid -bd 1 -bg white -fg #17334f
+    label $w.editor.hint -text "\u591A\u4E2A\u5019\u9009\u5C5E\u6027\u540D\u7528\u82F1\u6587\u9017\u53F7\u5206\u9694\uFF0C\u6309\u987A\u5E8F\u53D6\u7B2C\u4E00\u4E2A\u975E\u7A7A\u503C\u3002" \
+        -font $::QuickTable::face -bg #f4f8fc -fg #455f77 -anchor w
+    frame $w.editor.btns -bg #f4f8fc
+    pack [::QuickTable::Button $w.editor.btns.add "\u65B0\u589E\u5C5E\u6027" ::PartPreview::AddDraftRow] -side right -padx 3
+    pack [::QuickTable::Button $w.editor.btns.update "\u66F4\u65B0\u5F53\u524D\u9879" ::PartPreview::UpdateDraftRow] -side right -padx 3
+    grid $w.editor.lbl1 -row 0 -column 0 -sticky w -padx {0 6} -pady 3
+    grid $w.editor.label -row 0 -column 1 -sticky ew -padx {0 12} -pady 3
+    grid $w.editor.lbl2 -row 0 -column 2 -sticky w -padx {0 6} -pady 3
+    grid $w.editor.aliases -row 0 -column 3 -sticky ew -pady 3
+    grid $w.editor.hint -row 1 -column 0 -columnspan 3 -sticky w -pady {4 0}
+    grid $w.editor.btns -row 1 -column 3 -sticky e -pady {4 0}
+    grid columnconfigure $w.editor 3 -weight 1
+    pack $w.editor -side bottom -fill x -padx 10 -pady {4 0}
+
+    set cols [list [list "\u663E\u793A" 7] [list "\u663E\u793A\u540D\u79F0" 16] \
+        [list "\u539F\u7406\u56FE\u5C5E\u6027\u540D\uFF08\u6309\u4F18\u5148\u7EA7\uFF0C\u9017\u53F7\u5206\u9694\uFF09" 38 1]]
+    pack [::QuickTable::Create $w.table $cols ::PartPreview::FlipDraft ::PartPreview::SelectDraft] -expand 1 -fill both
+    ::QuickTable::CheckColumn $w.table "\u663E\u793A"
+    bind $w.table.body <space> {::PartPreview::MoveDraft 0; break}
+    bind $w.table.body <Alt-Up> {::PartPreview::MoveDraft -1; break}
+    bind $w.table.body <Alt-Down> {::PartPreview::MoveDraft 1; break}
+    PaintDraft 0
+    if {$invalid} {
+        ::QuickTable::Status $w "\u5C5E\u6027\u914D\u7F6E\u65E0\u6548\uFF0C\u5DF2\u663E\u793A\u9ED8\u8BA4\u5B57\u6BB5\u3002\u4FDD\u5B58\u5C06\u66FF\u6362\u539F\u6587\u4EF6\u3002$loadError" 1
+    }
+    ::QuickTable::Show $w 78 26 center 1
+    focus $w.table.body
+}
+
+proc ::PartPreview::SelectDraft {i} {
+    variable ConfigWindow; variable ConfigDraft
+    set w $ConfigWindow
+    if {![winfo exists $w.editor.label] || $i < 0 || $i >= [llength $ConfigDraft]} {return}
+    foreach {enabled label aliases getter} [lindex $ConfigDraft $i] break
+    $w.editor.label delete 0 end
+    $w.editor.label insert 0 $label
+    $w.editor.aliases delete 0 end
+    $w.editor.aliases insert 0 [join $aliases ", "]
+}
+
+proc ::PartPreview::PaintDraft {at} {
+    variable ConfigWindow; variable ConfigDraft
+    set w $ConfigWindow
+    set rows {}; set count 0
+    foreach row $ConfigDraft {
+        foreach {enabled label aliases getter} $row break
+        incr count $enabled
+        lappend rows [list [expr {$enabled ? "\u663E\u793A" : "\u9690\u85CF"}] $label [join $aliases ", "]]
+    }
+    if {$at >= [llength $ConfigDraft]} {set at [expr {[llength $ConfigDraft]-1}]}
+    if {$at < 0} {set at 0}
+    ::QuickTable::SetCheckRows $w.table $rows $at
+    SelectDraft $at
+    ::QuickTable::Status $w "\u5DF2\u542F\u7528 $count / [llength $rows] \u9879    \u4FDD\u5B58\u540E\u7ACB\u5373\u751F\u6548\uFF0C\u65E0\u9700\u91CD\u542F Capture\u3002"
+}
+
+proc ::PartPreview::FlipDraft {i} {
+    variable ConfigDraft
+    if {$i < 0 || $i >= [llength $ConfigDraft]} {return}
+    lset ConfigDraft $i 0 [expr {![lindex $ConfigDraft $i 0]}]
+    PaintDraft $i
+}
+
+proc ::PartPreview::MoveDraft {by} {
+    variable ConfigWindow; variable ConfigDraft
+    set i [::QuickTable::Index $ConfigWindow.table]
+    if {!$by} {FlipDraft $i; return}
+    set j [expr {$i+$by}]
+    if {$i < 0 || $j < 0 || $j >= [llength $ConfigDraft]} {return}
+    set tmp [lindex $ConfigDraft $i]
+    lset ConfigDraft $i [lindex $ConfigDraft $j]
+    lset ConfigDraft $j $tmp
+    PaintDraft $j
+}
+
+proc ::PartPreview::RemoveDraft {} {
+    variable ConfigWindow; variable ConfigDraft
+    set w $ConfigWindow
+    set i [::QuickTable::Index $w.table]
+    if {$i < 0 || $i >= [llength $ConfigDraft]} {return}
+    if {[llength $ConfigDraft] <= 1} {
+        ::QuickTable::Status $w "\u8BF7\u81F3\u5C11\u4FDD\u7559\u4E00\u4E2A\u5C5E\u6027\u9879\u3002" 1
+        return
+    }
+    set ConfigDraft [lreplace $ConfigDraft $i $i]
+    PaintDraft $i
+}
+
+proc ::PartPreview::ReadEditorInput {} {
+    variable ConfigWindow
+    set w $ConfigWindow
+    set label [string trim [Clean [$w.editor.label get]]]
+    set aliases [ParseAliases [$w.editor.aliases get]]
+    if {$label eq ""} {error "\u8BF7\u586B\u5199\u663E\u793A\u540D\u79F0\u3002"}
+    if {![llength $aliases]} {error "\u8BF7\u81F3\u5C11\u586B\u5199\u4E00\u4E2A\u539F\u7406\u56FE\u5C5E\u6027\u540D\u3002"}
+    return [list $label $aliases]
+}
+
+proc ::PartPreview::UpdateDraftRow {} {
+    variable ConfigWindow; variable ConfigDraft
+    set w $ConfigWindow
+    set i [::QuickTable::Index $w.table]
+    if {$i < 0 || $i >= [llength $ConfigDraft]} {return}
+    if {[catch {
+        foreach {label aliases} [ReadEditorInput] break
+        set row [lindex $ConfigDraft $i]
+        set updated [list [lindex $row 0] $label $aliases [lindex $row 3]]
+        set candidate [lreplace $ConfigDraft $i $i $updated]
+        # Validate row formatting and uniqueness without forcing an already-hidden draft on.
+        set enabledCount 0
+        foreach item $candidate {if {[lindex $item 0] eq "1"} {incr enabledCount}}
+        if {$enabledCount} {
+            set candidate [NormalizeConfig $candidate]
+        } else {
+            lset candidate $i 0 1
+            NormalizeConfig $candidate
+            lset candidate $i 0 0
+        }
+        set ConfigDraft $candidate
+    } reason]} {
+        ::QuickTable::Status $w $reason 1
+        return
+    }
+    PaintDraft $i
+}
+
+proc ::PartPreview::AddDraftRow {} {
+    variable ConfigWindow; variable ConfigDraft
+    set w $ConfigWindow
+    if {[catch {
+        foreach {label aliases} [ReadEditorInput] break
+        set candidate [linsert $ConfigDraft end [list 1 $label $aliases {}]]
+        set ConfigDraft [NormalizeConfig $candidate]
+    } reason]} {
+        ::QuickTable::Status $w $reason 1
+        return
+    }
+    PaintDraft [expr {[llength $ConfigDraft]-1}]
+}
+
+proc ::PartPreview::ResetDraft {} {
+    variable ConfigDraft
+    set ConfigDraft [DefaultConfig]
+    PaintDraft 0
+}
+
+proc ::PartPreview::CommitConfig {} {
+    variable ConfigWindow; variable ConfigDraft; variable ConfigOriginal; variable FieldsPreference
+    set w $ConfigWindow
+    if {[catch {
+        NormalizeConfig $ConfigDraft
+        if {[ConfigSnapshot $FieldsPreference] ne $ConfigOriginal} {
+            error "\u5C5E\u6027\u914D\u7F6E\u5DF2\u5728\u522B\u5904\u53D8\u66F4\uFF0C\u8BF7\u5173\u95ED\u540E\u91CD\u65B0\u6253\u5F00\u3002"
+        }
+        SaveConfig $ConfigDraft
+    } reason]} {
+        ::QuickTable::Status $w $reason 1
+        return
+    }
+    destroy $w
+    if {[info exists ::QuickKeys::Window] && [winfo exists $::QuickKeys::Window.note.info]} {
+        raise $::QuickKeys::Window
+        focus $::QuickKeys::Window
+        $::QuickKeys::Window.note.info configure -text "\u53C2\u6570\u9884\u89C8\u5C5E\u6027\u5DF2\u4FDD\u5B58\uFF0C\u5355\u51FB\u5668\u4EF6\u7ACB\u5373\u751F\u6548\u3002"
+    }
+}
+
+proc ::PartPreview::IsSystemProperty {name} {
+    set key [string tolower [string trim $name]]
+    set sys {color graphic implementation {implementation path} {implementation type} name pingroup {power pins visible} primitive room {split part} {swap id} {source package} {source library}}
+    return [expr {[lsearch -exact $sys $key] >= 0}]
+}
+
+proc ::PartPreview::SelectedParts {} {
+    if {![llength [info commands IsSchematicViewActive]] || [catch {IsSchematicViewActive} active] || !$active} {
+        return {}
+    }
+    if {[catch {GetSelectedObjects} objects]} {return {}}
+    set placed 13
+    if {[info exists ::DboBaseObject_PLACED_INSTANCE]} {set placed $::DboBaseObject_PLACED_INSTANCE}
+    set parts {}
+    array set seen {}
+    foreach obj $objects {
+        if {$obj eq "" || $obj eq "NULL" || [info exists seen($obj)]} {continue}
+        if {![catch {DboBaseObject_GetObjectType $obj} type] && $type == $placed} {
+            set seen($obj) 1
+            lappend parts $obj
+        }
+    }
+    return $parts
+}
+
+proc ::PartPreview::DesignParts {} {
+    set design ""
+    if {[llength [info commands ::DesignPinNetExport::Design]]} {
+        set design [::DesignPinNetExport::Design]
+    } elseif {[llength [info commands IsSchematicViewActive]] && ![catch {IsSchematicViewActive} active] && $active} {
+        set page [GetActivePage]
+        if {$page ne "" && $page ne "NULL"} {
+            set lib [$page GetContainingLib]
+            if {[llength [info commands DboLibToDboDesign]]} {
+                set design [DboLibToDboDesign $lib]
+            } else {
+                set design $lib
+            }
+        }
+    }
+    if {($design eq "" || $design eq "NULL") && [llength [info commands GetActivePMDesign]]} {
+        set design [GetActivePMDesign]
+    }
+    if {$design eq "" || $design eq "NULL"} {
+        error "\u8BF7\u5148\u5728 Capture \u4E2D\u6253\u5F00\u539F\u7406\u56FE\u8BBE\u8BA1\uFF08.dsn\uFF09\u3002"
+    }
+    set placed 13
+    if {[info exists ::DboBaseObject_PLACED_INSTANCE]} {set placed $::DboBaseObject_PLACED_INSTANCE}
+    set parts {}
+    array set seen {}
+    foreach record [::QuickToolsDbo::SchematicPages $design] {
+        foreach {schematic page} $record break
+        foreach part [::QuickToolsDbo::Objects $page NewPartInstsIter NextPartInst delete_DboPagePartInstsIter] {
+            if {$part eq "" || $part eq "NULL" || [info exists seen($part)]} {continue}
+            if {![catch {DboBaseObject_GetObjectType $part} type] && $type == $placed} {
+                set seen($part) 1
+                lappend parts $part
+            }
+        }
+    }
+    return $parts
+}
+
+proc ::PartPreview::ScanProperties {{scope auto}} {
+    foreach cmd {DboState DboTclHelper_sMakeCString DboTclHelper_sMakeDboValueType DboTclHelper_sMakeInt DboTclHelper_sGetConstCharPtr} {
+        if {![llength [info commands $cmd]]} {
+            error "\u8BF7\u5728 Capture \u4E2D\u6253\u5F00\u539F\u7406\u56FE\u540E\u4F7F\u7528\u6B64\u529F\u80FD\u3002"
+        }
+    }
+    set resolved $scope
+    set parts {}
+    if {$scope eq "auto"} {
+        set parts [SelectedParts]
+        if {[llength $parts]} {
+            set resolved selected
+        } else {
+            set parts [DesignParts]
+            set resolved design
+        }
+    } elseif {$scope eq "selected"} {
+        set parts [SelectedParts]
+        if {![llength $parts]} {
+            error "\u5F53\u524D\u672A\u9009\u4E2D\u5668\u4EF6\uFF0C\u8BF7\u5148\u9009\u4E2D\u5668\u4EF6\u6216\u5207\u6362\u4E3A\u201C\u626B\u63CF\u5168\u8BBE\u8BA1\u201D\u3002"
+        }
+    } elseif {$scope eq "design"} {
+        set parts [DesignParts]
+    } else {
+        error "\u672A\u77E5\u7684\u626B\u63CF\u8303\u56F4\uFF1A$scope"
+    }
+    if {![llength $parts]} {
+        error "\u5F53\u524D\u8BBE\u8BA1\u4E2D\u672A\u627E\u5230\u5DF2\u653E\u7F6E\u7684\u5668\u4EF6\u3002"
+    }
+    set propName ""
+    set propVal ""
+    set propType ""
+    set editable ""
+    array set names {}
+    array set counts {}
+    array set samples {}
+    set code [catch {
+        set propName [DboTclHelper_sMakeCString]
+        set propVal [DboTclHelper_sMakeCString]
+        set propType [DboTclHelper_sMakeDboValueType]
+        set editable [DboTclHelper_sMakeInt]
+        foreach part $parts {
+            set iterStatus [DboState]
+            set iter ""
+            set iterCode [catch {
+                set iter [$part NewEffectivePropsIter $iterStatus]
+                if {![$iterStatus OK]} {set iter ""}
+            } iterErr]
+            catch {$iterStatus -delete}
+            if {$iterCode || $iter eq "" || $iter eq "NULL"} {continue}
+            array unset partSeen
+            array set partSeen {}
+            set nextErr [catch {
+                set state [$iter NextEffectiveProp $propName $propVal $propType $editable]
+                while {$state ne "" && $state ne "NULL"} {
+                    set ok 0
+                    catch {set ok [$state OK]}
+                    catch {$state -delete}
+                    if {!$ok} {break}
+                    set rawName [string trim [Clean [DboTclHelper_sGetConstCharPtr $propName]]]
+                    set rawVal [string trim [Clean [DboTclHelper_sGetConstCharPtr $propVal]]]
+                    if {$rawName ne "" && $rawVal ne ""} {
+                        set key [string tolower $rawName]
+                        if {![info exists partSeen($key)]} {
+                            set partSeen($key) 1
+                            if {![info exists names($key)]} {
+                                set names($key) $rawName
+                                set counts($key) 0
+                                set sample $rawVal
+                                if {[string length $sample] > 64} {set sample "[string range $sample 0 60]..."}
+                                set samples($key) $sample
+                            }
+                            incr counts($key)
+                        }
+                    }
+                    set state [$iter NextEffectiveProp $propName $propVal $propType $editable]
+                }
+            } loopErr]
+            catch {delete_DboEffectivePropsIter $iter}
+        }
+    } scanErr]
+    FreeString $propName
+    FreeString $propVal
+    if {$propType ne "" && [llength [info commands DboTclHelper_sDeleteDboValueType]]} {
+        catch {DboTclHelper_sDeleteDboValueType $propType}
+    }
+    if {$editable ne "" && [llength [info commands DboTclHelper_sDeleteInt]]} {
+        catch {DboTclHelper_sDeleteInt $editable}
+    }
+    if {$code} {error $scanErr}
+    set items {}
+    foreach key [array names names] {
+        set pName $names($key)
+        lappend items [list $pName $counts($key) $samples($key) [IsSystemProperty $pName]]
+    }
+    return [list $resolved [llength $parts] $items]
+}
+
+proc ::PartPreview::CompareScanRows {a b} {
+    set inA [lindex $a 5]
+    set inB [lindex $b 5]
+    if {$inA != $inB} {return [expr {$inA - $inB}]}
+    set cA [lindex $a 2]
+    set cB [lindex $b 2]
+    if {$cA != $cB} {return [expr {$cB - $cA}]}
+    return [string compare -nocase [lindex $a 1] [lindex $b 1]]
+}
+
+proc ::PartPreview::ConfiguredAliasSet {} {
+    variable ConfigDraft
+    array set setMap {}
+    foreach row $ConfigDraft {
+        foreach alias [lindex $row 2] {
+            set setMap([string tolower [string trim $alias]]) 1
+        }
+    }
+    return [array get setMap]
+}
+
+proc ::PartPreview::BuildScanRows {items} {
+    array set configured [ConfiguredAliasSet]
+    set rows {}
+    foreach item $items {
+        foreach {propName count sample isSystem} $item break
+        set inConfig [info exists configured([string tolower $propName])]
+        lappend rows [list 0 $propName $count $sample $isSystem $inConfig]
+    }
+    return [lsort -command ::PartPreview::CompareScanRows $rows]
+}
+
+proc ::PartPreview::ScanHeadingText {} {
+    variable ScanScope; variable ScanParts
+    if {$ScanScope eq "selected"} {
+        return "\u6240\u9009\u5668\u4EF6\uFF08$ScanParts \u4E2A\uFF09"
+    }
+    return "\u5F53\u524D\u5168\u8BBE\u8BA1\uFF08$ScanParts \u4E2A\u5668\u4EF6\uFF09"
+}
+
+proc ::PartPreview::OnScanQuery {args} {
+    variable ScanWindow
+    if {[winfo exists $ScanWindow.table]} {PaintScan}
+}
+
+proc ::PartPreview::CleanupScan {path sw} {
+    if {$path eq $sw} {
+        catch {trace remove variable ::PartPreview::ScanQuery write ::PartPreview::OnScanQuery}
+    }
+}
+
+proc ::PartPreview::OpenScan {{scope auto}} {
+    variable ConfigWindow; variable ScanWindow; variable ScanRows; variable ScanScope
+    variable ScanParts; variable ScanQuery; variable ScanShowSystem
+    set oldCursor ""
+    if {[winfo exists $ConfigWindow]} {
+        catch {set oldCursor [$ConfigWindow cget -cursor]}
+        catch {$ConfigWindow configure -cursor watch; update idletasks}
+    }
+    set failed [catch {set result [ScanProperties $scope]} reason]
+    if {[winfo exists $ConfigWindow]} {
+        catch {$ConfigWindow configure -cursor $oldCursor}
+    }
+    if {$failed} {
+        if {[winfo exists $ConfigWindow]} {
+            ::QuickTable::Status $ConfigWindow $reason 1
+        } else {
+            error $reason
+        }
+        return
+    }
+    foreach {ScanScope ScanParts items} $result break
+    set ScanRows [BuildScanRows $items]
+    set ScanQuery ""
+    set ScanShowSystem 0
+    set sw $ScanWindow
+    catch {trace remove variable ::PartPreview::ScanQuery write ::PartPreview::OnScanQuery}
+    ::QuickTable::Window $sw "\u4ECE\u539F\u7406\u56FE\u8BFB\u53D6\u5C5E\u6027"
+    if {[winfo exists $ConfigWindow]} {wm transient $sw $ConfigWindow}
+    bind $sw <Destroy> [list ::PartPreview::CleanupScan %W $sw]
+
+    pack [::QuickTable::Label $sw.top.heading [ScanHeadingText] 1] -side left
+    set switchText [expr {$ScanScope eq "selected" ? "\u626B\u63CF\u5168\u8BBE\u8BA1" : "\u626B\u63CF\u6240\u9009"}]
+    pack [::QuickTable::Button $sw.top.sys "\u663E\u793A\u7CFB\u7EDF\u5C5E\u6027" ::PartPreview::ToggleSystemScan] -side right -padx 3
+    pack [::QuickTable::Button $sw.top.scope $switchText ::PartPreview::SwitchScanScope] -side right -padx 3
+
+    frame $sw.filter -bg #f4f8fc -padx 12 -pady 6
+    label $sw.filter.lbl -text "\u7B5B\u9009" -font $::QuickTable::face -bg #f4f8fc -fg #17334f
+    entry $sw.filter.entry -textvariable ::PartPreview::ScanQuery -font $::QuickTable::face -relief solid -bd 1 -bg white -fg #17334f
+    pack $sw.filter.lbl -side left -padx {0 6}
+    pack $sw.filter.entry -side left -fill x -expand 1 -padx {0 6}
+    pack [::QuickTable::Button $sw.filter.clear "\u6E05\u7A7A" {set ::PartPreview::ScanQuery ""}] -side right
+    pack $sw.filter -side top -fill x -padx 10 -pady {0 4}
+
+    pack [::QuickTable::Button $sw.bar.append "\u8FFD\u52A0\u5230\u5F53\u524D\u9879\u522B\u540D" ::PartPreview::AppendScanAliases] -side left
+    pack [::QuickTable::Button $sw.bar.add "\u6DFB\u52A0\u6240\u9009" ::PartPreview::CommitScan 1] -side right
+    pack [::QuickTable::Button $sw.bar.cancel "\u53D6\u6D88" [list destroy $sw]] -side right -padx 5
+
+    set cols [list [list "\u9009\u62E9" 6] [list "\u539F\u7406\u56FE\u5C5E\u6027\u540D" 22] \
+        [list "\u975E\u7A7A\u6570" 10] [list "\u793A\u4F8B\u503C" 24 1] [list "\u72B6\u6001" 11]]
+    pack [::QuickTable::Create $sw.table $cols ::PartPreview::FlipScan] -expand 1 -fill both
+    ::QuickTable::CheckColumn $sw.table "\u9009\u62E9"
+    bind $sw.table.body <space> {::PartPreview::FlipScan [::QuickTable::Index $::PartPreview::ScanWindow.table]; break}
+    trace add variable ::PartPreview::ScanQuery write ::PartPreview::OnScanQuery
+    PaintScan 0
+    ::QuickTable::Show $sw 86 27 center 1
+    focus $sw.filter.entry
+}
+
+proc ::PartPreview::SwitchScanScope {} {
+    variable ScanScope
+    set next [expr {$ScanScope eq "selected" ? "design" : "selected"}]
+    Rescan $next
+}
+
+proc ::PartPreview::Rescan {scope} {
+    variable ScanWindow; variable ScanRows; variable ScanScope; variable ScanParts
+    set sw $ScanWindow
+    if {![winfo exists $sw]} {return}
+    set oldCursor ""
+    catch {set oldCursor [$sw cget -cursor]}
+    catch {$sw configure -cursor watch; update idletasks}
+    set failed [catch {set result [ScanProperties $scope]} reason]
+    catch {$sw configure -cursor $oldCursor}
+    if {$failed} {
+        ::QuickTable::Status $sw $reason 1
+        return
+    }
+    foreach {ScanScope ScanParts items} $result break
+    set ScanRows [BuildScanRows $items]
+    $sw.top.heading configure -text [ScanHeadingText]
+    $sw.top.scope configure -text [expr {$ScanScope eq "selected" ? "\u626B\u63CF\u5168\u8BBE\u8BA1" : "\u626B\u63CF\u6240\u9009"}]
+    PaintScan 0
+}
+
+proc ::PartPreview::ToggleSystemScan {} {
+    variable ScanWindow; variable ScanShowSystem
+    set ScanShowSystem [expr {!$ScanShowSystem}]
+    if {[winfo exists $ScanWindow.top.sys]} {
+        $ScanWindow.top.sys configure -text [expr {$ScanShowSystem ? "\u9690\u85CF\u7CFB\u7EDF\u5C5E\u6027" : "\u663E\u793A\u7CFB\u7EDF\u5C5E\u6027"}]
+    }
+    PaintScan 0
+}
+
+proc ::PartPreview::PaintScan {{at -1}} {
+    variable ScanWindow; variable ScanRows; variable ScanFiltered; variable ScanQuery
+    variable ScanShowSystem; variable ScanParts
+    set sw $ScanWindow
+    if {![winfo exists $sw.table]} {return}
+    if {$at < 0} {set at [::QuickTable::Index $sw.table]}
+    set needle [string tolower [string trim $ScanQuery]]
+    set ScanFiltered {}
+    set tableRows {}
+    set checkedTotal 0
+    for {set i 0} {$i < [llength $ScanRows]} {incr i} {
+        foreach {checked propName count sample isSystem inConfig} [lindex $ScanRows $i] break
+        if {$checked} {incr checkedTotal}
+        if {$isSystem && !$ScanShowSystem} {continue}
+        if {$needle ne ""} {
+            set hay "[string tolower $propName] [string tolower $sample]"
+            if {[string first $needle $hay] < 0} {continue}
+        }
+        lappend ScanFiltered $i
+        set statusText [expr {$inConfig ? "\u5DF2\u5728\u914D\u7F6E\u4E2D" : "\u672A\u6DFB\u52A0"}]
+        lappend tableRows [list [expr {$checked ? "\u9009\u62E9" : ""}] $propName "$count / $ScanParts" $sample $statusText]
+    }
+    if {$at >= [llength $ScanFiltered]} {set at [expr {[llength $ScanFiltered]-1}]}
+    if {$at < 0} {set at 0}
+    ::QuickTable::SetCheckRows $sw.table $tableRows $at
+    ::QuickTable::Status $sw "\u663E\u793A [llength $ScanFiltered] / [llength $ScanRows] \u4E2A\u5C5E\u6027    \u5DF2\u52FE\u9009 $checkedTotal \u9879\u3002"
+}
+
+proc ::PartPreview::FlipScan {visibleIndex} {
+    variable ScanRows; variable ScanFiltered
+    if {$visibleIndex < 0 || $visibleIndex >= [llength $ScanFiltered]} {return}
+    set idx [lindex $ScanFiltered $visibleIndex]
+    lset ScanRows $idx 0 [expr {![lindex $ScanRows $idx 0]}]
+    PaintScan $visibleIndex
+}
+
+proc ::PartPreview::SelectedScanNames {} {
+    variable ScanRows
+    set names {}
+    foreach row $ScanRows {
+        if {[lindex $row 0]} {lappend names [lindex $row 1]}
+    }
+    return $names
+}
+
+proc ::PartPreview::CommitScan {} {
+    variable ScanWindow; variable ConfigWindow; variable ConfigDraft
+    set sw $ScanWindow
+    set picked [SelectedScanNames]
+    if {![llength $picked]} {
+        ::QuickTable::Status $sw "\u8BF7\u5148\u52FE\u9009\u81F3\u5C11\u4E00\u4E2A\u8981\u6DFB\u52A0\u7684\u5C5E\u6027\u3002" 1
+        return
+    }
+    array set existingLabels {}
+    foreach row $ConfigDraft {
+        set existingLabels([string tolower [string trim [lindex $row 1]]]) 1
+    }
+    set added 0; set skipped 0; set limitHit 0
+    foreach propName $picked {
+        if {[llength $ConfigDraft] >= 50} {set limitHit 1; break}
+        set key [string tolower [string trim $propName]]
+        if {[info exists existingLabels($key)]} {incr skipped; continue}
+        set existingLabels($key) 1
+        lappend ConfigDraft [list 1 $propName [list $propName] {}]
+        incr added
+    }
+    destroy $sw
+    if {[winfo exists $ConfigWindow]} {
+        set target [expr {[llength $ConfigDraft]-1}]
+        PaintDraft $target
+        set msg "\u5DF2\u6DFB\u52A0 $added \u4E2A\u5C5E\u6027"
+        if {$skipped} {append msg "\uFF0C\u8DF3\u8FC7 $skipped \u4E2A\u540C\u540D\u9879"}
+        if {$limitHit} {append msg "\uFF08\u5DF2\u8FBE 50 \u9879\u4E0A\u9650\uFF09"}
+        append msg "\u3002\u8BF7\u70B9\u51FB\u201C\u4FDD\u5B58\u914D\u7F6E\u201D\u4F7F\u5176\u751F\u6548\u3002"
+        ::QuickTable::Status $ConfigWindow $msg [expr {$added == 0}]
+        raise $ConfigWindow
+    }
+}
+
+proc ::PartPreview::AppendScanAliases {} {
+    variable ScanWindow; variable ConfigWindow; variable ConfigDraft
+    set sw $ScanWindow
+    set picked [SelectedScanNames]
+    if {![llength $picked]} {
+        ::QuickTable::Status $sw "\u8BF7\u5148\u52FE\u9009\u81F3\u5C11\u4E00\u4E2A\u8981\u8FFD\u52A0\u7684\u5C5E\u6027\u3002" 1
+        return
+    }
+    if {![winfo exists $ConfigWindow.table]} {destroy $sw; return}
+    set i [::QuickTable::Index $ConfigWindow.table]
+    if {$i < 0 || $i >= [llength $ConfigDraft]} {
+        ::QuickTable::Status $sw "\u8BF7\u5148\u5728\u5C5E\u6027\u914D\u7F6E\u7A97\u53E3\u4E2D\u9009\u4E2D\u4E00\u884C\u3002" 1
+        return
+    }
+    set row [lindex $ConfigDraft $i]
+    set label [lindex $row 1]
+    set aliases [lindex $row 2]
+    array set seen {}
+    foreach a $aliases {set seen([string trim $a]) 1}
+    set added 0
+    foreach propName $picked {
+        set item [string trim [Clean $propName]]
+        if {$item eq "" || [info exists seen($item)]} {continue}
+        if {[llength $aliases] >= 20} {break}
+        set seen($item) 1
+        lappend aliases $item
+        incr added
+    }
+    set updated [list [lindex $row 0] $label $aliases [lindex $row 3]]
+    set candidate [lreplace $ConfigDraft $i $i $updated]
+    if {[catch {
+        set enabledCount 0
+        foreach r $candidate {if {[lindex $r 0] eq "1"} {incr enabledCount}}
+        if {$enabledCount} {
+            NormalizeConfig $candidate
+        } else {
+            set check $candidate
+            lset check $i 0 1
+            NormalizeConfig $check
+        }
+    } reason]} {
+        ::QuickTable::Status $sw $reason 1
+        return
+    }
+    set ConfigDraft $candidate
+    destroy $sw
+    PaintDraft $i
+    ::QuickTable::Status $ConfigWindow "\u5DF2\u5411\u201C$label\u201D\u8FFD\u52A0 $added \u4E2A\u5019\u9009\u5C5E\u6027\u540D\u3002\u8BF7\u70B9\u51FB\u201C\u4FDD\u5B58\u914D\u7F6E\u201D\u4F7F\u5176\u751F\u6548\u3002" [expr {$added == 0}]
+    raise $ConfigWindow
+}
 # END MODULE: 05 READ-ONLY PART CLICK PREVIEW / CONFIGURABLE FIELDS
 
 # ============================================================================
@@ -4393,7 +5221,9 @@ proc ::DesignPinNetExport::Collect {design statsName} {
         lappend pages [list "$schematicNames($schematic) / $pageName" $page]
     }
     set rows {}; array set seenPages {}
-    foreach pageRecord [lsort -dictionary -index 0 $pages] {
+    set sortedPages [lsort -dictionary -index 0 $pages]
+    set totalPages [llength $sortedPages]
+    foreach pageRecord $sortedPages {
         foreach {pageName page} $pageRecord break
         if {[info exists seenPages($page)]} {continue}
         set seenPages($page) 1; incr stats(pages)
@@ -4415,7 +5245,8 @@ proc ::DesignPinNetExport::Collect {design statsName} {
             incr stats(pins) [llength $unitRows]
             foreach row $unitRows {lappend rows $row}
         }
-        puts "\u5168\u8BBE\u8BA1\u5F15\u811A-\u7F51\u7EDC\u8868\uFF1A\u5DF2\u8BFB\u53D6 $stats(pages) \u9875\u3001$stats(parts) \u4E2A\u5668\u4EF6\u5355\u5143\u3001$stats(pins) \u4E2A\u5F15\u811A\u3002"
+        puts "\u5168\u8BBE\u8BA1\u5F15\u811A-\u7F51\u7EDC\u8868\uFF1A\u6B63\u5728\u8BFB\u53D6\u7B2C $stats(pages)/$totalPages \u9875\uFF08$pageName\uFF09\uFF0C\u7D2F\u8BA1 $stats(parts) \u4E2A\u5668\u4EF6\u5355\u5143\u3001$stats(pins) \u4E2A\u5F15\u811A\u3002"
+        catch {update idletasks}
     }
     return $rows
 }
@@ -6284,7 +7115,8 @@ proc ::QuickKeys::Commit {} {
 namespace eval ::QuickPalette {
     variable Window .orcadQuickPalette
     variable Helper [file join $::OrCADWheel::Directory OrCADWheelZoom.exe]
-    foreach {key value} {TipTimer {} Area {} Drag {} Watch 0 Offset {} Layout {} WatchPipe {} WatchSerial 0 Rebuilding 0} {
+    variable OffsetPreference [::QuickPreferences::Path toolbar.offset]
+    foreach {key value} {TipTimer {} Area {} Drag {} Watch 0 Offset {} OffsetLoaded 0 Layout {} WatchPipe {} WatchSerial 0 Rebuilding 0} {
         if {![info exists $key]} {variable $key $value}
     }
     unset key value
@@ -6352,6 +7184,38 @@ proc ::QuickPalette::RememberOffset {x y width height area} {
     } else {
         set Offset [list right [expr {$r-$width-$x}] [expr {$y-$t}]]
     }
+}
+proc ::QuickPalette::LoadOffset {} {
+    variable Offset; variable OffsetPreference; variable OffsetLoaded
+    if {$OffsetLoaded} {return}
+    set OffsetLoaded 1
+    if {$OffsetPreference eq "" || ![file isfile $OffsetPreference]} {return}
+    if {[catch {set data [string trim [::QuickPreferences::Read $OffsetPreference]]}]} {return}
+    if {[regexp {^(left|right) (-?(?:0|[1-9][0-9]{0,4})) (-?(?:0|[1-9][0-9]{0,4}))$} $data _ anchor dx dy] &&
+        $dx >= -10000 && $dx <= 10000 && $dy >= -10000 && $dy <= 10000} {
+        set Offset [list $anchor $dx $dy]
+    }
+}
+proc ::QuickPalette::SaveOffset {} {
+    variable Offset; variable OffsetPreference
+    if {$OffsetPreference eq "" || [llength $Offset] != 3} {return}
+    if {[catch {::QuickPreferences::Write $OffsetPreference $Offset} reason]} {
+        ::QuickToolbar::Trace "offset save failed: $reason" {WARN toolbar offset save failed}
+    }
+}
+proc ::QuickPalette::ResetOffset {} {
+    variable Offset; variable OffsetPreference; variable OffsetLoaded
+    set Offset {}
+    set OffsetLoaded 1
+    if {$OffsetPreference ne "" && [file exists $OffsetPreference]} {
+        catch {file delete -- $OffsetPreference}
+    }
+}
+proc ::QuickPalette::EndDrag {} {
+    variable Drag
+    if {$Drag eq ""} {return}
+    set Drag {}
+    SaveOffset
 }
 proc ::QuickPalette::Photo {id size} {
     return [::QuickToolbarIcons::Photo ::QuickPalette::img_$id $id $size]
@@ -6476,6 +7340,7 @@ proc ::QuickPalette::Destroyed {widget} {
 }
 proc ::QuickPalette::Build {area} {
     variable Window; variable Watch; variable Offset; variable Layout
+    LoadOffset
     set w $Window
     set items [::QuickToolbar::Items]
     set count [llength $items]
@@ -6497,7 +7362,7 @@ proc ::QuickPalette::Build {area} {
     grid $w.grip -row 0 -column 0 -columnspan $columns -sticky ew
     bind $w.grip <ButtonPress-1> {::QuickPalette::StartDrag %X %Y}
     bind $w.grip <B1-Motion> {::QuickPalette::Move %X %Y}
-    bind $w.grip <ButtonRelease-1> {set ::QuickPalette::Drag {}}
+    bind $w.grip <ButtonRelease-1> ::QuickPalette::EndDrag
     bind $w <Escape> ::QuickPick::Cancel
     bind $w <Destroy> {::QuickPalette::Destroyed %W}
     set i 0
@@ -6604,9 +7469,13 @@ proc ::QuickPalette::StopWatch {} {
     catch {puts $p stop; flush $p}
     catch {close $p}
 }
+proc ::QuickPalette::RelayDesired {} {
+    return [expr {[CanWatch] && $::QuickToolbar::State ne "loaded" && $::QuickToolbar::Enabled}]
+}
 proc ::QuickPalette::StartWatch {} {
     variable Helper; variable WatchPipe; variable WatchSerial
     if {$WatchPipe ne "" || ![CanWatch]} {return 0}
+    if {[llength [info commands ::QuickFindKey::ToolbarActive]] && [::QuickFindKey::ToolbarActive]} {return 1}
     set generation [incr WatchSerial]
     if {[catch {
         set p [open [list | $Helper --watch-toolbar [pid]] r+]
@@ -6686,6 +7555,7 @@ proc ::QuickPalette::Hide {} {
 proc ::QuickPalette::Show {area {ticket {}}} {
     variable Window; variable Area; variable Layout; variable Offset; variable Rebuilding
     if {![llength [info commands ::toplevel]]} {error "\u5F53\u524D\u7A0B\u5E8F\u6CA1\u6709\u52A0\u8F7D Tk\u3002"}
+    LoadOffset
     set spec [LayoutSpec $area]
     if {![winfo exists $Window] || $Area eq "" || $Layout ne $spec} {
         set Area {}
@@ -6998,9 +7868,9 @@ proc ::QuickKeys::Guide {id fallback} {
         page       {return "\u6309\u4F4D\u7F6E\u91CD\u7F16\u672C\u9875\uFF0C\u8DF3\u8FC7\u5176\u4ED6\u9875\u5DF2\u5360\u7528\u7684\u4F4D\u53F7"}
         allpages   {return "\u6309\u73B0\u6709\u9875\u7801\u5206\u914D\u53F7\u6BB5\uFF0C\u4E0D\u4FEE\u6539\u9875\u7801"}
         numbers    {return "\u6309\u9875\u540D\u6392\u5E8F\uFF0C\u66F4\u65B0\u9875\u7801\u548C\u603B\u9875\u6570"}
-        accumulate {return "\u8DE8\u9875\u6846\u9009\u5E76\u5408\u5E76\u590D\u5236\u4F4D\u53F7\uFF0C\u518D\u6309\u4E00\u6B21\u9000\u51FA"}
+        accumulate {return "\u8DE8\u9875\u6846\u9009\u5E76\u5408\u5E76\u590D\u5236\u4F4D\u53F7\uFF0C\u518D\u6B21\u70B9\u51FB\u9000\u51FA"}
         fix        {return "\u9009\u4E2D\u65B0\u589E\u5668\u4EF6\uFF0C\u5C06\u4F4D\u53F7\u8C03\u6574\u5230\u672C\u9875\u53F7\u6BB5"}
-        replace    {return "\u53EA\u590D\u5236\u672C\u6B21\u6846\u9009\u7684\u4F4D\u53F7\uFF0C\u518D\u6309\u4E00\u6B21\u9000\u51FA"}
+        replace    {return "\u53EA\u590D\u5236\u672C\u6B21\u6846\u9009\u7684\u4F4D\u53F7\uFF0C\u518D\u6B21\u70B9\u51FB\u9000\u51FA"}
         locate     {return "\u8F93\u5165\u4F4D\u53F7\u6309 Enter \u67E5\u627E\uFF0CShift+Enter \u6362\u884C"}
         similar    {return "\u9009\u4E00\u4E2A\u5668\u4EF6\uFF0C\u6309\u53C2\u6570\u7EC4\u5408\u67E5\u627E\u540C\u7C7B\u5668\u4EF6"}
         refmap     {return "\u67E5\u770B\u672C\u6B21\u4F1A\u8BDD\u6700\u8FD1\u4E00\u6B21\u6210\u529F\u91CD\u6392\u7684\u660E\u7EC6\u548C\u6620\u5C04"}
@@ -7117,6 +7987,9 @@ proc ::QuickKeys::Options {p pad gap} {
         if {$id eq "debug"} {
             $card.switch configure -command [list ::QuickKeys::LogAction $cmd]
             grid [::QuickTable::Button $card.clear "\u6E05\u7406\u672C\u5DE5\u5177\u65E5\u5FD7" {::QuickKeys::LogAction ::QuickLog::Clear}] \
+                -row 0 -column 1 -rowspan 2 -padx $gap
+        } elseif {$id eq "preview"} {
+            grid [::QuickTable::Button $card.config "\u914D\u7F6E\u5C5E\u6027" ::PartPreview::OpenConfig] \
                 -row 0 -column 1 -rowspan 2 -padx $gap
         }
         grid $card.switch -row 0 -column 2 -rowspan 2 -padx $pad
@@ -7449,6 +8322,7 @@ namespace eval ::QuickUpdate {
     foreach {name initial} {
         Channel {} Timer {} Bytes {} Operation {} Release {} Phase idle Message {}
         Initialized 0 Enabled 1 Startup {} NoticeTimer {}
+        ProgressTimer {} ProgressStep 0 StartedAt 0
     } {
         if {![info exists $name]} {variable $name $initial}
     }
@@ -7586,16 +8460,68 @@ proc ::QuickUpdate::Changes {} {
             -message "\u8BF7\u5728\u6D4F\u89C8\u5668\u4E2D\u6253\u5F00\u4EE5\u4E0B\u5730\u5740\u3002\n$url"
     }
 }
+proc ::QuickUpdate::StatusText {} {
+    variable Phase; variable Message; variable StartedAt
+    if {[lsearch -exact {checking downloading preparing} $Phase] >= 0 && $StartedAt > 0} {
+        set elapsed [expr {[clock seconds] - $StartedAt}]
+        if {$elapsed >= 1} {return "$Message\uFF08\u5DF2\u8017\u65F6 $elapsed \u79D2\uFF09"}
+    }
+    return $Message
+}
+proc ::QuickUpdate::StopProgress {} {
+    variable ProgressTimer; variable ProgressStep
+    if {$ProgressTimer ne ""} {after cancel $ProgressTimer; set ProgressTimer ""}
+    set ProgressStep 0
+    if {![llength [info commands ::winfo]]} {return}
+    set p $::QuickKeys::Window.view.about.update
+    if {[winfo exists $p.progress]} {
+        catch {$p.progress delete bar}
+        catch {grid remove $p.progress}
+    }
+}
+proc ::QuickUpdate::TickProgress {} {
+    variable ProgressTimer; variable ProgressStep; variable Phase
+    set ProgressTimer ""
+    if {[lsearch -exact {checking downloading preparing} $Phase] < 0} {
+        StopProgress
+        return
+    }
+    if {![llength [info commands ::winfo]]} {return}
+    set p $::QuickKeys::Window.view.about.update
+    if {![winfo exists $p.progress] || ![winfo exists $p.status]} {return}
+    set width [winfo width $p.progress]
+    if {$width < 20} {set width [winfo reqwidth $p.progress]}
+    if {$width < 20} {set width 240}
+    set height [winfo height $p.progress]
+    if {$height < 4} {set height 6}
+    set bar [expr {$width / 3}]
+    if {$bar < 48} {set bar 48}
+    if {$bar > $width} {set bar $width}
+    set travel [expr {$width + $bar}]
+    set x [expr {($ProgressStep * 14) % $travel - $bar}]
+    $p.progress delete bar
+    $p.progress create rectangle $x 0 [expr {$x + $bar}] $height -fill #155ca2 -outline {} -tags bar
+    incr ProgressStep
+    $p.status configure -text [StatusText]
+    set ProgressTimer [after 80 ::QuickUpdate::TickProgress]
+}
+proc ::QuickUpdate::Resize {u width pad} {
+    set wrap [expr {$width - 2 * $pad}]
+    if {$wrap >= 120 && [winfo exists $u.status]} {
+        $u.status configure -wraplength $wrap
+    }
+}
 proc ::QuickUpdate::Render {} {
-    variable Phase; variable Message
+    variable Phase; variable Message; variable ProgressTimer
+    set busy [expr {[lsearch -exact {checking downloading preparing} $Phase] >= 0}]
+    if {!$busy} {StopProgress}
     if {![llength [info commands ::winfo]]} {return}
     set p $::QuickKeys::Window.view.about.update
     if {![winfo exists $p.status]} {return}
-    set busy [expr {[lsearch -exact {checking downloading preparing} $Phase] >= 0}]
     $p.check configure -state [expr {$busy ? "disabled" : "normal"}] -text "\u68C0\u67E5\u66F4\u65B0"
     grid remove $p.notes $p.download $p.folder $p.upgrade
     set color #354e6c
-    set text $Message
+    set text [StatusText]
     switch -- $Phase {
         idle {set text "\u4F18\u5148\u4ECE Gitee \u68C0\u67E5\u66F4\u65B0\uFF0C\u65E0\u6CD5\u83B7\u53D6\u65F6\u81EA\u52A8\u5207\u6362\u5230 GitHub\u3002"}
         checking {$p.check configure -text "\u6B63\u5728\u68C0\u67E5\u2026"}
@@ -7607,11 +8533,16 @@ proc ::QuickUpdate::Render {} {
         error {set color #a53621}
     }
     $p.status configure -text $text -fg $color
+    if {$busy} {
+        grid $p.progress
+        if {$ProgressTimer eq ""} {TickProgress}
+    }
 }
 proc ::QuickUpdate::Failure {code} {
-    variable Phase; variable Message; variable Release
+    variable Phase; variable Message; variable Release; variable StartedAt
     set Phase error
     set Release {}
+    set StartedAt 0
     switch -- $code {
         NETWORK {set Message "\u65E0\u6CD5\u8FDE\u63A5\u66F4\u65B0\u6E90\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u6216\u7A0D\u540E\u91CD\u8BD5\u3002"}
         TIMEOUT {set Message "\u8BF7\u6C42\u8D85\u65F6\uFF0C\u8BF7\u7A0D\u540E\u91CD\u65B0\u68C0\u67E5\u3002"}
@@ -7632,7 +8563,8 @@ proc ::QuickUpdate::Failure {code} {
     Render
 }
 proc ::QuickUpdate::Reply {action line} {
-    variable Phase; variable Message; variable Release
+    variable Phase; variable Message; variable Release; variable StartedAt
+    set StartedAt 0
     if {[regexp {^ERROR ([A-Z]+)$} $line _ code]} {Failure $code; return}
     if {![regexp {^(OK|SAVED|QUEUED) ([0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}) ([0-9]{4}\.[0-9]{2}\.[0-9]{2}) ([0-9a-f]{64}) (github|gitee)$} \
             $line _ result version date checksum source]} {Failure REPLY; return}
@@ -7658,7 +8590,7 @@ proc ::QuickUpdate::Reply {action line} {
         set Message "v$version \u5DF2\u4E0B\u8F7D\u5E76\u901A\u8FC7 SHA-256 \u6821\u9A8C\uFF0C\u5C1A\u672A\u5B89\u88C5\u3002"
     } elseif {$action eq "upgrade" && $result eq "QUEUED" && $info eq $Release} {
         set Phase queued
-        set Message "v$version \u5C1A\u672A\u5B89\u88C5\uFF0C\u8BF7\u5728\u5347\u7EA7\u7A97\u53E3\u9009\u62E9\u7248\u672C\u5E76\u786E\u8BA4\u3002"
+        set Message "v$version \u5C1A\u672A\u5B89\u88C5\u3002\u72EC\u7ACB\u5347\u7EA7\u7A97\u53E3\u5DF2\u6253\u5F00\uFF0C\u8BF7\u5728\u5347\u7EA7\u7A97\u53E3\u70B9\u201C\u786E\u8BA4\u5347\u7EA7\u201D\u540E\uFF0C\u624B\u52A8\u4FDD\u5B58\u56FE\u7EB8\u5E76\u5173\u95ED Cadence / Capture\uFF0C\u9000\u51FA\u540E\u5C06\u81EA\u52A8\u5F00\u59CB\u5B89\u88C5\u3002"
     } else {
         Failure REPLY
         return
@@ -7670,11 +8602,12 @@ proc ::QuickUpdate::Reply {action line} {
     }
 }
 proc ::QuickUpdate::Finish {pipe {errorCode ""}} {
-    variable Channel; variable Timer; variable Bytes; variable Operation
+    variable Channel; variable Timer; variable Bytes; variable Operation; variable StartedAt
     if {$Channel eq "" || $pipe ne $Channel} {return}
     if {$Timer ne ""} {after cancel $Timer}
     set Timer ""
     set Channel ""
+    set StartedAt 0
     catch {fileevent $pipe readable {}}
     # Keep nonblocking mode at close, including timeout and helper failure.
     catch {close $pipe}
@@ -7700,7 +8633,7 @@ proc ::QuickUpdate::Connect {arguments} {
 }
 proc ::QuickUpdate::Start {action} {
     variable Channel; variable Phase; variable Release
-    variable Timer; variable Bytes; variable Message; variable Operation
+    variable Timer; variable Bytes; variable Message; variable Operation; variable StartedAt
     if {$Channel ne ""} {return}
     set version $::QuickToolsHelp::ToolsVersion
     set timeout 45000
@@ -7712,18 +8645,19 @@ proc ::QuickUpdate::Start {action} {
         set args [list --quick-check $version]
         set Release {}
         set Phase checking
-        set Message "\u6B63\u5728\u68C0\u67E5\u516C\u5F00\u7248\u672C\uFF0C\u53EF\u4EE5\u7EE7\u7EED\u4F7F\u7528 Capture\u3002"
+        set Message "\u6B63\u5728\u68C0\u67E5\u516C\u5F00\u7248\u672C\uFF0C\u8BF7\u7A0D\u5019\u2026"
     } elseif {$action eq "download" && $Phase eq "available" && [llength $Release] == 4} {
         set args [linsert $Release 0 --quick-download $version]
         set Phase downloading
-        set Message "\u6B63\u5728\u4E0B\u8F7D\u5E76\u6821\u9A8C v[lindex $Release 0]\uFF0C\u4E0D\u4F1A\u81EA\u52A8\u5B89\u88C5\u3002"
+        set Message "\u6B63\u5728\u4E0B\u8F7D\u5E76\u6821\u9A8C v[lindex $Release 0]\uFF0C\u4E0D\u4F1A\u81EA\u52A8\u5B89\u88C5\u2026"
     } elseif {$action eq "upgrade" && ($Phase eq "available" || $Phase eq "saved") && [llength $Release] == 4} {
         set args [linsert $Release 0 --quick-upgrade $version]
         lappend args [pid]
         set Phase preparing
-        set Message "\u6B63\u5728\u51C6\u5907 v[lindex $Release 0] \u5E76\u9A8C\u8BC1\u7B7E\u540D\uFF0C\u8BF7\u7A0D\u5019\u3002"
+        set Message "\u6B63\u5728\u9A8C\u8BC1\u7B7E\u540D\u3001\u4E0B\u8F7D v[lindex $Release 0] \u5E76\u6253\u5F00\u72EC\u7ACB\u5347\u7EA7\u7A97\u53E3\uFF08\u7A0D\u540E\u9700\u624B\u52A8\u5173\u95ED Cadence / Capture\uFF09\u2026"
         set timeout 65000
     } else {return}
+    set StartedAt [clock seconds]
     Dismiss
     set Operation $action
     set Bytes ""
@@ -7762,16 +8696,21 @@ proc ::QuickUpdate::Panel {p pad gap} {
         -command ::QuickUpdate::Toggle -font $::QuickKeys::Small -bg $bg -activebackground $bg \
         -fg #254661 -selectcolor white -cursor hand2 -bd 0 -anchor w
     label $u.status -bg $bg -font $font -anchor w -justify left -width 1
+    canvas $u.progress -height 6 -bg #d7e4f2 -highlightthickness 0 -bd 0
+    bind $u.progress <Destroy> ::QuickUpdate::StopProgress
+    bind $u <Configure> [list ::QuickUpdate::Resize $u %w $pad]
     grid $p.version -in $u -row 0 -column 0 -sticky w
     grid $u.date -row 0 -column 1 -sticky w -padx $pad
     grid $u.notes -row 0 -column 2 -sticky e -padx $pad
     grid $u.check -row 0 -column 3 -sticky e
     grid $u.status -row 1 -column 0 -columnspan 4 -sticky we -pady $pad
-    grid $u.daily -row 2 -column 0 -columnspan 2 -sticky w
-    foreach id {download folder} {grid $u.$id -row 2 -column 2 -sticky e -padx $pad}
-    grid $u.upgrade -row 2 -column 3 -sticky e
+    grid $u.progress -row 2 -column 0 -columnspan 4 -sticky we -pady [list 0 $pad]
+    grid remove $u.progress
+    grid $u.daily -row 3 -column 0 -columnspan 2 -sticky w
+    foreach id {download folder} {grid $u.$id -row 3 -column 2 -sticky e -padx $pad}
+    grid $u.upgrade -row 3 -column 3 -sticky e
     grid columnconfigure $u 2 -weight 1
-    grid rowconfigure $u 2 -minsize [expr {[font metrics $font -linespace]+6*$gap}]
+    grid rowconfigure $u 3 -minsize [expr {[font metrics $font -linespace]+6*$gap}]
     pack $u -fill x -padx $pad
     Render
 }
@@ -8562,8 +9501,10 @@ proc ::QuickParts::Parts {page} {
 }
 proc ::QuickParts::Fields {} {
     # The configured preview aliases also work with user-defined attributes.
+    # Use AllFields so hiding a preview row does not drop it from finder or BOM.
+    set sourceFields [expr {[llength [info commands ::PartPreview::AllFields]] ? [::PartPreview::AllFields] : [::PartPreview::Fields]}]
     set fields {}
-    foreach field [::PartPreview::Fields] {
+    foreach field $sourceFields {
         if {[lindex $field 2] ne "GetReference"} {lappend fields $field}
     }
     lappend fields [list "\u6765\u6E90\u5E93" {{Source Library} {Source Library Name}} GetSourceLibName]
@@ -9152,10 +10093,14 @@ proc ::QuickParts::Similar {args} {Launch similar}
 # Keep RegisterAction as fallback. The matching helper consumes a focused
 # drawing's Ctrl+F before Capture runs Find. Older helpers only observed it.
 namespace eval ::QuickFindKey {
-    foreach {name initial} {pipe {} lastNative {} pending {} serial 0} {
+    foreach {name initial} {pipe {} lastNative {} pending {} serial 0 relayToolbar 0} {
         if {![info exists $name]} {variable $name $initial}
     }
     unset name initial
+}
+proc ::QuickFindKey::ToolbarActive {} {
+    variable pipe; variable relayToolbar
+    return [expr {$pipe ne "" && $relayToolbar}]
 }
 proc ::QuickFindKey::Host {} {
     return [expr {![info exists ::env(ORCAD_BUNDLE_TEST_ENTRY)] &&
@@ -9169,8 +10114,9 @@ proc ::QuickFindKey::Configured {} {
     return 0
 }
 proc ::QuickFindKey::Close {} {
-    variable pipe; variable pending; variable serial
+    variable pipe; variable pending; variable serial; variable relayToolbar
     incr serial
+    set relayToolbar 0
     if {$pending ne ""} {after cancel $pending; set pending ""}
     if {$pipe eq ""} {return}
     set p $pipe; set pipe ""
@@ -9179,20 +10125,35 @@ proc ::QuickFindKey::Close {} {
     catch {close $p}
 }
 proc ::QuickFindKey::Start {{state ""}} {
-    variable pipe; variable serial
-    if {![Host] || ![Configured]} {return 0}
+    variable pipe; variable serial; variable relayToolbar
+    if {![Host]} {return 0}
+    set wantFind [Configured]
+    set wantToolbar [expr {[llength [info commands ::QuickPalette::RelayDesired]] && [::QuickPalette::RelayDesired]}]
+    if {!$wantFind && !$wantToolbar} {Close; return 0}
     Close
     set exe [file join $::OrCADWheel::Directory OrCADWheelZoom.exe]
-    set cmd [list | $exe --find-only [pid]]
-    if {$state ne ""} {set cmd [list | $exe --run [pid] $state --find]}
+    if {$state ne ""} {
+        set cmd [list | $exe --run [pid] $state]
+        if {$wantFind} {lappend cmd --find}
+        if {$wantToolbar} {lappend cmd --toolbar}
+    } elseif {$wantFind} {
+        set cmd [list | $exe --find-only [pid]]
+        if {$wantToolbar} {lappend cmd --toolbar}
+    } else {
+        set cmd [list | $exe --watch-toolbar [pid]]
+    }
     if {[catch {
         set pipe [open $cmd r+]
         fconfigure $pipe -blocking 0 -translation auto -encoding ascii -buffering line
         fileevent $pipe readable [list ::QuickFindKey::Read $pipe $serial]
+        set relayToolbar $wantToolbar
     } why]} {
         Close
         catch {::QuickToolbar::Trace "Find unavailable: $why" {WARN find unavailable}}
         return 0
+    }
+    if {$wantToolbar && [llength [info commands ::QuickPalette::StopWatch]]} {
+        ::QuickPalette::StopWatch
     }
     return 1
 }
@@ -9205,6 +10166,12 @@ proc ::QuickFindKey::Read {p generation} {
     } elseif {$n >= 0} {
         if {$line eq "find-priority-ready"} {
             catch {::QuickToolbar::Trace "Find priority ready"}
+        } elseif {$line eq "toolbar-watch-ready"} {
+            catch {::QuickToolbar::Trace "toolbar watch ready"}
+        } elseif {[regexp {^area (-?[0-9]+) (-?[0-9]+) (-?[0-9]+) (-?[0-9]+)$} $line _ l t r b]} {
+            if {[llength [info commands ::QuickPalette::Relocate]]} {
+                catch {::QuickPalette::Relocate [list $l $t $r $b]}
+            }
         } elseif {$line eq "find-unavailable"} {
             catch {::QuickToolbar::Trace "Find priority unavailable, native handling retained" {WARN find priority unavailable}}
         } elseif {[regexp {^find-owned ([1-9][0-9]{9})$} $line _ seconds]} {
@@ -9435,9 +10402,17 @@ proc ::NetReview::CheckDuplicates {owner target members} {
     error "\u540C\u9875\u8DE8\u9875\u7B26\u5DF2\u6539\u53D8\uFF0C\u8BF7\u91CD\u65B0\u68C0\u67E5\u3002"
 }
 proc ::NetReview::Index {page cacheName} {
+    variable w
     upvar 1 $cacheName cache
     set cache(bus) 0; set cache(off) {}; set cache(symbols) {}
-    foreach pair [::QuickParts::Pages $page all] {
+    set allPages [::QuickParts::Pages $page all]
+    set total [llength $allPages]; set idx 0
+    foreach pair $allPages {
+        incr idx
+        if {[winfo exists $w.status] && ($idx == 1 || $idx % 10 == 0 || $idx == $total)} {
+            ::QuickTable::Status $w "\u6B63\u5728\u68C0\u67E5\u7B2C $idx / $total \u9875\u8DE8\u9875\u7B26\u2026"
+            update idletasks
+        }
         set p [lindex $pair 1]
         ::QuickNetData::Page $p cache 1
         foreach obj [PageSymbols $p] {
@@ -9601,12 +10576,18 @@ proc ::NetReview::Spelling {nets} {
 }
 
 proc ::NetReview::Collect {owner} {
+    variable w
     set page [lindex [::QuickParts::Current $owner] 1]
     set all {}; set issues {}; set count 0; set unresolved 0; set read 0
     set flats [Flats $page]
+    set totalFlats [llength $flats]
     Index $page cache
     foreach flat $flats {
         incr count
+        if {[winfo exists $w.status] && ($count == 1 || $count % 25 == 0 || $count == $totalFlats)} {
+            ::QuickTable::Status $w "\u6B63\u5728\u68C0\u67E5\u7B2C $count / $totalFlats \u6761\u7269\u7406\u7F51\u7EDC\u2026"
+            update idletasks
+        }
         if {[catch {ReadFlat $flat cache} record]} {
             set record [list "" "" 0 {} {} [list "\u7B2C $count \u4E2A\u7269\u7406\u7F51\u7EDC\u8BFB\u53D6\u5931\u8D25\u3002$record"]]
         }
@@ -9784,12 +10765,14 @@ proc ::NetReview::Scan {} {
     array unset ignored
     Refresh
     $w configure -cursor watch
+    if {[winfo exists $w.top.head.scan]} {$w.top.head.scan configure -state disabled}
     ::QuickTable::Status $w "\u6B63\u5728\u6309\u7269\u7406\u7F51\u7EDC\u68C0\u67E5\u5F15\u811A\u548C\u8DE8\u9875\u7B26\uFF0C\u8BF7\u7A0D\u5019\u2026"
     update idletasks
     set failed [catch {foreach {count issues unverified buses} [Collect $token] break} why]
     set busy 0
     if {![winfo exists $w]} {return}
     $w configure -cursor ""
+    if {[winfo exists $w.top.head.scan]} {$w.top.head.scan configure -state normal}
     Refresh
     if {$failed} {
         ::QuickTable::Status $w "\u68C0\u67E5\u672A\u5B8C\u6210\u3002$why" 1
@@ -10448,6 +11431,7 @@ namespace eval ::QuickBom {
     variable selection; variable accepted
     variable token; variable source; variable path; variable sheet
     variable records; variable mapping; variable query; variable mode; variable shown
+    variable ignoreCase 0; variable rcEquiv 0
     variable categories {ref value footprint mpn maker}
     variable labels
     array set labels {ref "\u4F4D\u53F7" value "Value" footprint "\u5C01\u88C5" mpn "\u5382\u5BB6\u578B\u53F7" maker "\u5382\u5BB6"}
@@ -10664,8 +11648,73 @@ proc ::QuickBom::Numbers {rows} {
     if {[llength $rows]>12} {lappend numbers "... ([llength $rows])"}
     return [join $numbers ", "]
 }
+proc ::QuickBom::ParseRC {raw} {
+    set s [string trim $raw]
+    if {$s eq "" || [string match "* *" $s] || [string match "*\t*" $s]} {return {}}
+    set s [string map [list "\u03A9" "Ohm" "\u2126" "Ohm" "\u00B5" "u" "\u03BC" "u" "\u039C" "M"] $s]
+    set kind ""; set scale 1.0; set num ""
+    if {[regexp {^([0-9]+)(m|r|R|k|K|M)([0-9]+)$} $s _ a u b]} {
+        set num "$a.$b"
+        set kind res
+        switch -exact -- $u {
+            m {set scale 0.001}
+            r - R {set scale 1.0}
+            k - K {set scale 1000.0}
+            M {set scale 1000000.0}
+        }
+    } elseif {[regexp {^([0-9]+)(p|n|u|U)([0-9]+)$} $s _ a u b]} {
+        set num "$a.$b"
+        set kind cap
+        switch -exact -- $u {
+            p {set scale 1.0}
+            n {set scale 1000.0}
+            u - U {set scale 1000000.0}
+        }
+    } elseif {[regexp {^([0-9]+(?:\.[0-9]+)?)(m(?:Ohm|ohm|OHM|R|r)|(?:Ohm|ohm|OHM|R|r)|[kK](?:Ohm|ohm|OHM|R|r)?|(?:M|MEG|Meg|meg)(?:Ohm|ohm|OHM|R|r)?)$} $s _ num u]} {
+        set kind res
+        if {[string match "m*" $u]} {
+            set scale 0.001
+        } elseif {[string match -nocase "k*" $u]} {
+            set scale 1000.0
+        } elseif {[string match "M*" $u] || [string match -nocase "meg*" $u]} {
+            set scale 1000000.0
+        } else {
+            set scale 1.0
+        }
+    } elseif {[regexp {^([0-9]+(?:\.[0-9]+)?)(pF|pf|PF|p|nF|nf|NF|n|uF|uf|UF|u|U|mF)$} $s _ num u]} {
+        set kind cap
+        if {[string match -nocase "p*" $u]} {
+            set scale 1.0
+        } elseif {[string match -nocase "n*" $u]} {
+            set scale 1000.0
+        } elseif {[string match -nocase "u*" $u]} {
+            set scale 1000000.0
+        } elseif {$u eq "mF"} {
+            set scale 1000000000.0
+        }
+    } else {
+        return {}
+    }
+    if {[scan $num %f val] != 1 || $val < 0} {return {}}
+    set scaled [expr {$val * $scale}]
+    return [list $kind [format "%.6g" $scaled]]
+}
+proc ::QuickBom::EqualValues {field actual wanted} {
+    variable ignoreCase; variable rcEquiv
+    if {$actual eq $wanted} {return exact}
+    if {$rcEquiv && $field eq "value"} {
+        set pa [ParseRC $actual]
+        if {[llength $pa] && $pa eq [ParseRC $wanted]} {return rc}
+    }
+    if {$ignoreCase && [string equal -nocase $actual $wanted]} {return nocase}
+    return ""
+}
+proc ::QuickBom::Reapply {} {
+    variable mapping
+    if {[llength $mapping]} {Do refresh}
+}
 proc ::QuickBom::Compare {owner table head pairs} {
-    variable labels
+    variable labels; variable w
     if {![string is integer -strict $head] || $head<0 || $head>=[llength $table]-1} {error "\u8BF7\u8F93\u5165\u5305\u542B\u8868\u5934\u548C\u6570\u636E\u884C\u7684 BOM\u3002"}
     set pairs [Validate $pairs [llength [lindex $table $head 1]]]
     array set col $pairs
@@ -10699,7 +11748,15 @@ proc ::QuickBom::Compare {owner table head pairs} {
     set page [lindex [::QuickParts::Current $owner] 1]
     array set fields [ReadFields]
     set designCount 0
-    foreach pair [::QuickParts::Pages $page all] {
+    set allPages [::QuickParts::Pages $page all]
+    set totalPages [llength $allPages]
+    set pageIdx 0
+    foreach pair $allPages {
+        incr pageIdx
+        if {[winfo exists $w.status]} {
+            ::QuickTable::Status $w "\u6B63\u5728\u626B\u63CF\u539F\u7406\u56FE\u7B2C $pageIdx / $totalPages \u9875\u2026"
+            update idletasks
+        }
         foreach {pageKey p} $pair break
         foreach part [::QuickParts::Parts $p] {
             if {[incr designCount]>50000} {error "\u8BBE\u8BA1\u8FC7\u5927\uFF0C\u8BF7\u7F29\u5C0F\u6838\u5BF9\u8303\u56F4\u3002"}
@@ -10768,10 +11825,17 @@ proc ::QuickBom::Compare {owner table head pairs} {
                 set state "\u5F85\u6838\u5B9E"; set note "\u4E24\u4FA7\u5747\u65E0\u53EF\u8BFB\u503C"
             } elseif {$actual eq "" || $wanted eq ""} {
                 set state "\u7F3A\u9879"; set note [expr {$actual eq "" ? "\u539F\u7406\u56FE\u5C5E\u6027\u4E3A\u7A7A\u6216\u4E0D\u53EF\u8BFB\u53D6" : "BOM \u5355\u5143\u683C\u4E3A\u7A7A"}]
-            } elseif {$actual ne $wanted} {
-                set state "\u5DEE\u5F02"; set note "\u6587\u672C\u4E0D\u540C"
             } else {
-                set state "\u4E00\u81F4"; set note ""
+                set eqMode [EqualValues $id $actual $wanted]
+                if {$eqMode eq "exact"} {
+                    set state "\u4E00\u81F4"; set note ""
+                } elseif {$eqMode eq "rc"} {
+                    set state "\u4E00\u81F4"; set note "\u963B\u5BB9\u503C\u7B49\u4EF7"
+                } elseif {$eqMode eq "nocase"} {
+                    set state "\u4E00\u81F4"; set note "\u5FFD\u7565\u5927\u5C0F\u5199\u4E00\u81F4"
+                } else {
+                    set state "\u5DEE\u5F02"; set note "\u6587\u672C\u4E0D\u540C"
+                }
             }
             lappend results [Row $state $key $target $labels($id) $actual $wanted $numbers $note $criteria]
         }
@@ -10914,11 +11978,19 @@ proc ::QuickBom::Read {how} {
         set title [file tail $file]
         set selected 0
         if {[string equal -nocase [file extension $file] .xlsx]} {
+            $w configure -cursor watch
+            ::QuickTable::Status $w "\u6B63\u5728\u8BFB\u53D6 BOM \u8868\u683C\uFF0C\u8BF7\u7A0D\u5019\u2026"
+            update idletasks
             set names [lindex [ReadFile $file -1] 0]
+            $w configure -cursor ""
             set selected [ChooseSheet $names]
             if {$selected<0} {return}
         }
+        $w configure -cursor watch
+        ::QuickTable::Status $w "\u6B63\u5728\u8BFB\u53D6 BOM \u8868\u683C\uFF0C\u8BF7\u7A0D\u5019\u2026"
+        update idletasks
         foreach {book rows} [ReadFile $file $selected] break
+        $w configure -cursor ""
         if {[llength $book]} {
             if {$book ne $names} {error "\u5DE5\u4F5C\u8868\u5217\u8868\u5DF2\u6539\u53D8\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9\u6587\u4EF6\u3002"}
             append title "  /  [lindex $book $selected]"
@@ -10931,9 +12003,11 @@ proc ::QuickBom::Read {how} {
         set selection [Map $rows]
         if {![llength $selection]} {return}
     }
+    $w configure -cursor watch
     ::QuickTable::Status $w "\u6B63\u5728\u6838\u5BF9\u539F\u7406\u56FE\u5668\u4EF6\uFF0C\u8BF7\u7A0D\u5019\u2026"
     update idletasks
     set result [Compare $token $rows [lindex $selection 0] [lindex $selection 1]]
+    $w configure -cursor ""
     set path $file; set source $title; set sheet $rows; set mapping $selection; set records $result
     if {$how ne "refresh"} {
         set mode "\u4EC5\u95EE\u9898"
@@ -10947,7 +12021,9 @@ proc ::QuickBom::Read {how} {
 }
 proc ::QuickBom::Do {op} {
     variable w
-    if {[catch {Read $op} reason]} {
+    set failed [catch {Read $op} reason]
+    if {[winfo exists $w]} {$w configure -cursor ""}
+    if {$failed} {
         ::QuickTable::Status $w "\u5BF9\u6BD4\u672A\u5B8C\u6210\uFF0C\u539F\u5217\u8868\u4FDD\u6301\u4E0D\u53D8\u3002$reason" 1
     }
 }
@@ -11043,6 +12119,12 @@ proc ::QuickBom::Build {} {
         pack [::QuickTable::Button $a.$id $title [list ::QuickBom::Do $op] [expr {$id eq "file"}]] -side left -padx 2
     }
     $a.map configure -state disabled; $a.refresh configure -state disabled
+    foreach {id text var} [list rcequiv "\u963B\u5BB9\u503C\u7B49\u4EF7" ::QuickBom::rcEquiv nocase "\u5FFD\u7565\u5927\u5C0F\u5199" ::QuickBom::ignoreCase] {
+        checkbutton $a.$id -text $text -variable $var -command ::QuickBom::Reapply \
+            -font $::QuickTable::face -bg white -activebackground white -fg #193554 \
+            -selectcolor white -cursor hand2 -bd 0
+        pack $a.$id -side right -padx 5
+    }
     ::QuickTable::Label $w.top.source "\u652F\u6301 XLSX\u3001CSV \u548C TSV\uFF0C\u4E5F\u53EF\u4ECE Excel \u590D\u5236\u540E\u7C98\u8D34\u3002"
     $w.top.source configure -width 1
     pack $w.top.source -fill x -pady 6

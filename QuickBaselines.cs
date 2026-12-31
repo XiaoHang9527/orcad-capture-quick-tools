@@ -19,6 +19,9 @@ internal static class QuickBaselines
         }
         // Historical public bases for an optional second installation.
         switch (version) {
+            case "0.44.0":
+                return Match(baseTclSha256, exeSha256, "e726098b40e86648fce620e07e4f7393bff2bd349e13dccb458aaf9d46bf8b20",
+                    "57a05c88e0ab401acfa6dda3fc0fa9e141b032b50cda8072cfc427d1ef3a59d5");
             case "0.43.0":
                 return Match(baseTclSha256, exeSha256, "3fef3bdcfbe8c850e260553967c61557bf904dcf574f2ca17c20b4d85fab2d5c",
                         "71ae0636bc55304108efaf0f39f90cdd7f7f8ac32dc2033dcd0e878a6cc1f7d8")

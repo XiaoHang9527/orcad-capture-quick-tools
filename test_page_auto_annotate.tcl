@@ -596,12 +596,12 @@ if {[lindex [lindex $::accessoryMenus end] 2] ne "::QuickToolsHelp::Invoke ::Par
 if {[string first "\u6309\u4F4F\u53F3\u952E\u62D6\u52A8" [::QuickToolsHelp::ShortcutText]] < 0} {
     error "Right-drag pan help missing"
 }
-set lExpectedHotkeys {Alt+F1 Alt+F2 Alt+F3 Alt+F5 Alt+F6 Alt+Shift+F6 Alt+F7 Alt+F8 Alt+F9 Alt+F10 Alt+Shift+A Alt+R Alt+Shift+R Alt+S Alt+Shift+S Ctrl+F}
+set lExpectedHotkeys [list Alt+F1 Alt+F2 Alt+F3 Alt+F5 Alt+F6 Alt+Shift+F6 Alt+F7 Alt+F8 Alt+F9 Alt+F10 "\u672A\u7ED1\u5B9A" Alt+R "\u672A\u7ED1\u5B9A" Alt+S Alt+Shift+S Ctrl+F]
 set lastKey [expr {[llength $lExpectedHotkeys]-1}]
 set lMenuHotkeys {}
 foreach lMenuItem [lrange $::accessoryMenus 0 $lastKey] {
     if {[lindex $lMenuItem 0] ne $::QuickToolsHelp::MenuName} {error "Incorrect menu parent"}
-    if {![regexp {((?:Ctrl\+|Alt\+)+(?:Shift\+)?[A-Z][0-9]*)$} [lindex $lMenuItem 1] lHotkey]} {
+    if {![regexp "((?:Ctrl\\+|Alt\\+)+(?:Shift\\+)?\[A-Z\]\[0-9\]*|\u672A\u7ED1\u5B9A)$" [lindex $lMenuItem 1] lHotkey]} {
         error "Missing shortcut at end of menu label: $lMenuItem"
     }
     lappend lMenuHotkeys $lHotkey
@@ -611,7 +611,7 @@ if {$lMenuHotkeys ne $lExpectedHotkeys} {
 }
 set lHelpHotkeys {}
 foreach lLine [lrange [split [::QuickToolsHelp::ShortcutText] "\n"] 0 $lastKey] {
-    if {![regexp {^((?:Ctrl\+|Alt\+)+(?:Shift\+)?[A-Z][0-9]*)[ ]+} $lLine lMatch lHotkey]} {
+    if {![regexp "^((?:Ctrl\\+|Alt\\+)+(?:Shift\\+)?\[A-Z\]\[0-9\]*|\u672A\u7ED1\u5B9A)\[ \]+" $lLine lMatch lHotkey]} {
         error "Missing shortcut at start of help line: $lLine"
     }
     lappend lHelpHotkeys $lHotkey

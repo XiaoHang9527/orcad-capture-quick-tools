@@ -1945,38 +1945,85 @@ internal static class OrCADWheelZoom
         }
     }
 
+    internal sealed class ToolbarWatchRelay : IDisposable
+    {
+        readonly ToolbarAreaTracker tracker = new ToolbarAreaTracker();
+        readonly ToolbarAreaProbe probe;
+        readonly Action<string> emitLine;
+        readonly IDisposable subscription;
+        bool dirty;
+        int idleTicks;
+
+        internal ToolbarWatchRelay(ToolbarAreaProbe probe, Func<Action, IDisposable> subscribe, Action<string> emitLine)
+        {
+            this.probe = probe;
+            this.emitLine = emitLine;
+            this.subscription = subscribe != null ? subscribe(delegate { dirty = true; }) : null;
+        }
+
+        void Emit()
+        {
+            RECT current, changed;
+            bool ok = probe(out current);
+            if (tracker.Accept(ok, current, out changed))
+                emitLine("area " + FormatRect(changed));
+        }
+
+        internal void EmitInitial()
+        {
+            emitLine("toolbar-watch-ready");
+            Emit();
+        }
+
+        internal void Tick()
+        {
+            if (dirty || ++idleTicks >= 20) {
+                dirty = false;
+                idleTicks = 0;
+                Emit();
+            }
+        }
+
+        public void Dispose()
+        {
+            if (subscription != null) subscription.Dispose();
+        }
+    }
+
+    internal static bool ParseRunFlags(string[] args, int startIndex, out bool relayFind, out bool relayToolbar)
+    {
+        relayFind = false;
+        relayToolbar = false;
+        for (int i = startIndex; i < args.Length; i++) {
+            if (args[i] == "--find") {
+                if (relayFind) return false;
+                relayFind = true;
+            } else if (args[i] == "--toolbar") {
+                if (relayToolbar) return false;
+                relayToolbar = true;
+            } else return false;
+        }
+        return true;
+    }
+
     internal static void WatchToolbar(Process owner, ToolbarAreaProbe probe, Func<Action, IDisposable> subscribe)
     {
         IntPtr input = GetStdHandle(-10);
         MsgWaitForMultipleObjects(0, IntPtr.Zero, false, 1, 0);
-        var tracker = new ToolbarAreaTracker();
-        bool dirty = false;
-        int idleTicks = 0;
-        Action emit = delegate {
-            RECT current, changed;
-            bool ok = probe(out current);
-            if (tracker.Accept(ok, current, out changed)) {
-                Console.WriteLine("area " + FormatRect(changed));
-                Console.Out.Flush();
-            }
-        };
         using (var context = new ApplicationContext())
         using (var timer = new System.Windows.Forms.Timer())
-        using (var subscription = subscribe != null ? subscribe(delegate { dirty = true; }) : null) {
+        using (var relay = new ToolbarWatchRelay(probe, subscribe, delegate(string line) {
+            Console.WriteLine(line);
+            Console.Out.Flush();
+        })) {
             timer.Interval = 50;
             timer.Tick += delegate {
                 try {
                     if (owner.HasExited || !FindPipeOpen(input)) { context.ExitThread(); return; }
-                    if (dirty || ++idleTicks >= 20) {
-                        dirty = false;
-                        idleTicks = 0;
-                        emit();
-                    }
+                    relay.Tick();
                 } catch { context.ExitThread(); }
             };
-            Console.WriteLine("toolbar-watch-ready");
-            Console.Out.Flush();
-            emit();
+            relay.EmitInitial();
             timer.Start();
             Application.Run(context);
         }
@@ -2167,10 +2214,11 @@ internal static class OrCADWheelZoom
 
     // Only used when mouse navigation is disabled. The pipe closes when
     // navigation is enabled again or Capture exits.
-    internal static void WatchFind(Process owner, Func<bool> pressed)
+    internal static void WatchFind(Process owner, Func<bool> pressed, ToolbarWatchRelay toolbarRelay = null)
     {
         IntPtr input = GetStdHandle(-10);
         MsgWaitForMultipleObjects(0, IntPtr.Zero, false, 1, 0);
+        int toolbarTicks = 0;
         // The keyboard filter needs a message pump even with mouse navigation off.
         using (var context = new ApplicationContext())
         using (var timer = new System.Windows.Forms.Timer()) {
@@ -2179,23 +2227,32 @@ internal static class OrCADWheelZoom
                 try {
                     if (owner.HasExited || !FindPipeOpen(input)) { context.ExitThread(); return; }
                     if (pressed()) SendFind();
+                    if (toolbarRelay != null && ++toolbarTicks >= 3) {
+                        toolbarTicks = 0;
+                        toolbarRelay.Tick();
+                    }
                 } catch { context.ExitThread(); }
             };
             timer.Start();
             Console.WriteLine("find-priority-ready"); Console.Out.Flush();
+            if (toolbarRelay != null) toolbarRelay.EmitInitial();
             Application.Run(context);
         }
     }
 
-    static int RunFindOnly()
+    static int RunFindOnly(bool relayToolbar)
     {
         try {
             using (var owner = Process.GetProcessById(capturePid)) {
                 if (!owner.ProcessName.Equals("Capture", StringComparison.OrdinalIgnoreCase) || owner.HasExited) return 2;
                 logPath = Path.Combine(Path.GetTempPath(), "OrCADWheelZoom.log");
-                using (var shortcut = new FindShortcut()) {
+                using (var shortcut = new FindShortcut())
+                using (var toolbar = relayToolbar ? new ToolbarWatchRelay(
+                    delegate(out RECT r) { return TryPopupArea(true, out r); },
+                    delegate(Action onChange) { return new WinEventSubscription((uint)capturePid, onChange); },
+                    delegate(string line) { Console.WriteLine(line); Console.Out.Flush(); }) : null) {
                     if (!shortcut.Start()) { Console.WriteLine("find-unavailable"); Console.Out.Flush(); Log("Find priority unavailable", "WARN find-unavailable"); return 1; }
-                    WatchFind(owner, shortcut.Take);
+                    WatchFind(owner, shortcut.Take, toolbar);
                 }
             }
             return 0;
@@ -2270,7 +2327,8 @@ internal static class OrCADWheelZoom
             return QuickUpdate.Run(args);
         if (args.Length < 2 || !Int32.TryParse(args[1], out capturePid)) return 2;
         if (args[0] == "--pick-escape" && args.Length == 2) return RunPickEscape();
-        if (args[0] == "--find-only" && args.Length == 2) return RunFindOnly();
+        if (args[0] == "--find-only" && (args.Length == 2 || (args.Length == 3 && args[2] == "--toolbar")))
+            return RunFindOnly(args.Length == 3);
         if (args[0] == "--navigator-area" && args.Length == 2) return PopupArea(false);
         if (args[0] == "--toolbar-area" && args.Length == 2) return PopupArea(true);
         if (args[0] == "--watch-toolbar" && args.Length == 2) return RunWatchToolbar();
@@ -2293,13 +2351,18 @@ internal static class OrCADWheelZoom
             } catch (WaitHandleCannotBeOpenedException) {} catch { return 1; }
             return 0;
         }
-        bool relayFind = args.Length == 4 && args[3] == "--find";
-        if (args[0] != "--run" || (args.Length != 3 && !relayFind)) return 2;
+        bool relayFind, relayToolbar;
+        if (args[0] != "--run" || args.Length < 3 || !ParseRunFlags(args, 3, out relayFind, out relayToolbar)) return 2;
+        bool hasPipe = relayFind || relayToolbar;
         statePath = Path.GetFullPath(args[2]);
         logPath = Path.Combine(Path.GetTempPath(), "OrCADWheelZoom.log");
         bool created;
         using (var mutex = new Mutex(true, name + "_single", out created))
         using (var find = new FindShortcut())
+        using (var toolbarRelay = relayToolbar ? new ToolbarWatchRelay(
+            delegate(out RECT r) { return TryPopupArea(true, out r); },
+            delegate(Action onChange) { return new WinEventSubscription((uint)capturePid, onChange); },
+            delegate(string line) { Console.WriteLine(line); Console.Out.Flush(); }) : null)
         {
             if (!created) return 0;
             try
@@ -2320,10 +2383,10 @@ internal static class OrCADWheelZoom
                 Status("running");
                 // Tcl can close its channels before the Capture process exits.
                 // Never wait for that process while it is waiting on our pipe.
-                IntPtr findPipe = relayFind ? GetStdHandle(-10) : IntPtr.Zero;
+                IntPtr findPipe = hasPipe ? GetStdHandle(-10) : IntPtr.Zero;
                 var timer = new System.Windows.Forms.Timer(); timer.Interval = 100;
                 timer.Tick += delegate {
-                    if (relayFind && !FindPipeOpen(findPipe)) {
+                    if (hasPipe && !FindPipeOpen(findPipe)) {
                         Log("Exit reason=controller-pipe-closed"); Application.ExitThread(); return;
                     }
                     if (capture.HasExited || stop.WaitOne(0)) {
@@ -2364,11 +2427,18 @@ internal static class OrCADWheelZoom
                     Console.Out.Flush();
                     Log(ready ? "Find priority ready" : "Find priority unavailable", ready ? null : "WARN find-unavailable");
                 }
+                if (toolbarRelay != null) toolbarRelay.EmitInitial();
+                int toolbarTicks = 0;
                 var panTimer = new System.Windows.Forms.Timer(); panTimer.Interval = 16;
                 panTimer.Tick += delegate {
                     if (relayFind && find.Take()) {
                         try { SendFind(); }
                         catch (Exception ex) { find.Dispose(); Log("Find relay stopped: " + ex.Message, "ERROR find-relay-stopped"); }
+                    }
+                    if (toolbarRelay != null && ++toolbarTicks >= 3) {
+                        toolbarTicks = 0;
+                        try { toolbarRelay.Tick(); }
+                        catch (Exception ex) { Log("toolbar watch: " + ex.Message, "WARN toolbar-watch-tick"); }
                     }
                     try {
                         FlushRightClick();

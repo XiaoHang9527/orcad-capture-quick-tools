@@ -266,6 +266,29 @@ set gen [incr ::QuickPalette::WatchSerial]
 ::QuickPalette::WatchRead $ch $gen
 update idletasks
 check {$::QuickPalette::WatchPipe eq "" && $::QuickPalette::Area eq {400 120 1400 840}} "WatchRead did not coalesce or close on EOF"
-puts "PASS: multi-monitor relocate, relative offsets, compact rebuild, stale drag refresh and watch coalescing"
+
+# Persisted relative offset survives restart; corrupt file ignored; ResetOffset clears.
+::QuickPalette::EndDrag
+set ::QuickPalette::Offset {right 28 110}
+set ::QuickPalette::Drag {0 0}
+::QuickPalette::EndDrag
+check {[file isfile $::QuickPalette::OffsetPreference] && [string trim [::QuickPreferences::Read $::QuickPalette::OffsetPreference]] eq {right 28 110}} "Offset not persisted"
+set ::QuickPalette::Offset {}
+set ::QuickPalette::OffsetLoaded 0
+::QuickPalette::LoadOffset
+check {$::QuickPalette::Offset eq {right 28 110}} "Offset not reloaded"
+::QuickPreferences::Write $::QuickPalette::OffsetPreference {bogus 10 20}
+set ::QuickPalette::Offset {}
+set ::QuickPalette::OffsetLoaded 0
+::QuickPalette::LoadOffset
+check {$::QuickPalette::Offset eq ""} "Corrupt offset accepted"
+::QuickPalette::ResetOffset
+check {![file exists $::QuickPalette::OffsetPreference] && $::QuickPalette::Offset eq ""} "ResetOffset failed"
+
+# Skip spawning standalone watcher when merged helper relay is already active.
+proc ::QuickPalette::CanWatch {} {return 1}
+proc ::QuickFindKey::ToolbarActive {} {return 1}
+check {[::QuickPalette::StartWatch]==1 && $::QuickPalette::WatchPipe eq ""} "StartWatch spawned duplicate helper"
+puts "PASS: multi-monitor relocate, relative offsets, persistence, merged relay skip, compact rebuild, stale drag refresh and watch coalescing"
 destroy $w
 file delete -force -- $root

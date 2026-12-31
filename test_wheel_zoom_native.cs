@@ -9,6 +9,12 @@ using PopupKind = OrCADWheelZoom.PopupKind;
 
 internal static class WheelNativeTests
 {
+    sealed class TestDisposable : IDisposable
+    {
+        readonly Action onDispose;
+        internal TestDisposable(Action onDispose) { this.onDispose = onDispose; }
+        public void Dispose() { if (onDispose != null) onDispose(); }
+    }
     static int checks;
     static void Equal(object actual, object expected, string label)
     { checks++; if (!actual.Equals(expected)) throw new Exception(label + ": " + actual + " != " + expected); }
@@ -352,6 +358,39 @@ internal static class WheelNativeTests
         Equal(tracker.Accept(true, rectA, out tracked),false,"tracker remembers last area across minimize");
         Equal(tracker.Accept(true, rectB, out tracked),true,"tracker emits restored moved area");
         Equal(tracked,rectB,"tracker returns moved secondary monitor rect");
+        bool rf, rt;
+        Equal(OrCADWheelZoom.ParseRunFlags(new string[] {"--run","1","s"}, 3, out rf, out rt) && !rf && !rt,true,"no relay flags");
+        Equal(OrCADWheelZoom.ParseRunFlags(new string[] {"--run","1","s","--find"}, 3, out rf, out rt) && rf && !rt,true,"find flag");
+        Equal(OrCADWheelZoom.ParseRunFlags(new string[] {"--run","1","s","--toolbar"}, 3, out rf, out rt) && !rf && rt,true,"toolbar flag");
+        Equal(OrCADWheelZoom.ParseRunFlags(new string[] {"--run","1","s","--find","--toolbar"}, 3, out rf, out rt) && rf && rt,true,"both relay flags");
+        Equal(OrCADWheelZoom.ParseRunFlags(new string[] {"--run","1","s","--find","--find"}, 3, out rf, out rt),false,"duplicate find flag rejected");
+        Equal(OrCADWheelZoom.ParseRunFlags(new string[] {"--run","1","s","--unknown"}, 3, out rf, out rt),false,"unknown flag rejected");
+        var relayLines = new System.Collections.Generic.List<string>();
+        int probeStep = 0; Action trigger = null; bool relayDisposed = false;
+        using (var relay = new OrCADWheelZoom.ToolbarWatchRelay(
+            delegate(out OrCADWheelZoom.RECT r) {
+                probeStep++;
+                if (probeStep == 1 || probeStep == 2) { r = rectA; return true; }
+                if (probeStep == 3) { r = new OrCADWheelZoom.RECT(); return false; }
+                r = rectB; return true;
+            },
+            delegate(Action cb) {
+                trigger = cb;
+                return new TestDisposable(delegate { relayDisposed = true; });
+            },
+            delegate(string line) { relayLines.Add(line); })) {
+            relay.EmitInitial();
+            Equal(relayLines.Count,2,"relay emits ready and initial area");
+            Equal(relayLines[0],"toolbar-watch-ready","relay ready line");
+            Equal(relayLines[1],"area 100 100 900 800","relay initial area line");
+            trigger(); relay.Tick(); // duplicate
+            trigger(); relay.Tick(); // minimized
+            Equal(relayLines.Count,2,"relay suppresses duplicate and minimize");
+            trigger(); relay.Tick(); // moved
+            Equal(relayLines.Count,3,"relay emits moved area");
+            Equal(relayLines[2],"area -1660 130 -220 857","relay moved area line");
+        }
+        Equal(relayDisposed,true,"relay disposes subscription");
         string navTitle = "\u7F51\u7EDC\u5BFC\u822A  \u00B7  NET_A";
         string findTitle = "\u6279\u91CF\u4F4D\u53F7\u5B9A\u4F4D \u00B7 OrCAD Quick Tools";
         Equal(OrCADWheelZoom.PopupTitleMatches(PopupKind.Toolbar,"OrCAD Quick Tools"),true,"toolbar title");

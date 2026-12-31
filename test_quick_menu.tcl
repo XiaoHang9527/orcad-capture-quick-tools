@@ -53,7 +53,7 @@ source $entry
 source $entry
 update idletasks
 check {[::QuickMenu::Active] && [::QuickMenu::Install]} "Menu not installed"
-check {[llength $bound]==14 && [llength $menu]==32 && $refreshes==1} "Reload, binding or grouping error"
+check {[llength $bound]==12 && [llength $menu]==32 && $refreshes==1} "Reload, binding or grouping error"
 check {[lindex $native(OrCADQuickToolsMenu) 1] eq "\u5FEB\u6377\u5DE5\u5177"} "Wrong heading"
 set groups {}; set ids {}
 foreach path $menu {
@@ -70,7 +70,8 @@ foreach path $menu {
 check {$groups eq [list "\u5668\u4EF6\u64CD\u4F5C" "\u4F4D\u53F7\u7BA1\u7406" "\u9875\u9762\u7BA1\u7406" "\u6570\u636E\u5BFC\u51FA" "\u8BBE\u8BA1\u68C0\u67E5"]} "Wrong submenus"
 check {$ids eq {navigate signals locate similar ncadd ncremove offpage fix page allpages refmap replace accumulate title numbers pins allpins inspect bom toolbar wheel preview help settings}} "Incorrect action order"
 check {[lindex $item(locate) 5] eq "Ctrl+F" && [lindex $item(navigate) 5] eq "Ctrl+F2" && [lindex $item(signals) 5] eq "" &&
-    [lindex $item(ncremove) 5] eq "" && [lindex $item(ncadd) 5] eq "Alt+F2"} "Wrong effective shortcuts"
+    [lindex $item(ncremove) 5] eq "" && [lindex $item(ncadd) 5] eq "Alt+F2" &&
+    [lindex $item(replace) 5] eq "" && [lindex $item(accumulate) 5] eq ""} "Wrong effective shortcuts"
 ::QuickToolsHelp::AddAccessoryMenus
 check {[llength $fallback] == 0} "Verified top-level menu must suppress the entire Accessories entry"
 puts "PASS: one top-level native menu, five groups, 24 actions, effective keys and reload"

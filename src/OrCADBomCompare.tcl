@@ -7,6 +7,7 @@ namespace eval ::QuickBom {
     variable selection; variable accepted
     variable token; variable source; variable path; variable sheet
     variable records; variable mapping; variable query; variable mode; variable shown
+    variable ignoreCase 0; variable rcEquiv 0
     variable categories {ref value footprint mpn maker}
     variable labels
     array set labels {ref "\u4F4D\u53F7" value "Value" footprint "\u5C01\u88C5" mpn "\u5382\u5BB6\u578B\u53F7" maker "\u5382\u5BB6"}
@@ -223,8 +224,73 @@ proc ::QuickBom::Numbers {rows} {
     if {[llength $rows]>12} {lappend numbers "... ([llength $rows])"}
     return [join $numbers ", "]
 }
+proc ::QuickBom::ParseRC {raw} {
+    set s [string trim $raw]
+    if {$s eq "" || [string match "* *" $s] || [string match "*\t*" $s]} {return {}}
+    set s [string map [list "\u03A9" "Ohm" "\u2126" "Ohm" "\u00B5" "u" "\u03BC" "u" "\u039C" "M"] $s]
+    set kind ""; set scale 1.0; set num ""
+    if {[regexp {^([0-9]+)(m|r|R|k|K|M)([0-9]+)$} $s _ a u b]} {
+        set num "$a.$b"
+        set kind res
+        switch -exact -- $u {
+            m {set scale 0.001}
+            r - R {set scale 1.0}
+            k - K {set scale 1000.0}
+            M {set scale 1000000.0}
+        }
+    } elseif {[regexp {^([0-9]+)(p|n|u|U)([0-9]+)$} $s _ a u b]} {
+        set num "$a.$b"
+        set kind cap
+        switch -exact -- $u {
+            p {set scale 1.0}
+            n {set scale 1000.0}
+            u - U {set scale 1000000.0}
+        }
+    } elseif {[regexp {^([0-9]+(?:\.[0-9]+)?)(m(?:Ohm|ohm|OHM|R|r)|(?:Ohm|ohm|OHM|R|r)|[kK](?:Ohm|ohm|OHM|R|r)?|(?:M|MEG|Meg|meg)(?:Ohm|ohm|OHM|R|r)?)$} $s _ num u]} {
+        set kind res
+        if {[string match "m*" $u]} {
+            set scale 0.001
+        } elseif {[string match -nocase "k*" $u]} {
+            set scale 1000.0
+        } elseif {[string match "M*" $u] || [string match -nocase "meg*" $u]} {
+            set scale 1000000.0
+        } else {
+            set scale 1.0
+        }
+    } elseif {[regexp {^([0-9]+(?:\.[0-9]+)?)(pF|pf|PF|p|nF|nf|NF|n|uF|uf|UF|u|U|mF)$} $s _ num u]} {
+        set kind cap
+        if {[string match -nocase "p*" $u]} {
+            set scale 1.0
+        } elseif {[string match -nocase "n*" $u]} {
+            set scale 1000.0
+        } elseif {[string match -nocase "u*" $u]} {
+            set scale 1000000.0
+        } elseif {$u eq "mF"} {
+            set scale 1000000000.0
+        }
+    } else {
+        return {}
+    }
+    if {[scan $num %f val] != 1 || $val < 0} {return {}}
+    set scaled [expr {$val * $scale}]
+    return [list $kind [format "%.6g" $scaled]]
+}
+proc ::QuickBom::EqualValues {field actual wanted} {
+    variable ignoreCase; variable rcEquiv
+    if {$actual eq $wanted} {return exact}
+    if {$rcEquiv && $field eq "value"} {
+        set pa [ParseRC $actual]
+        if {[llength $pa] && $pa eq [ParseRC $wanted]} {return rc}
+    }
+    if {$ignoreCase && [string equal -nocase $actual $wanted]} {return nocase}
+    return ""
+}
+proc ::QuickBom::Reapply {} {
+    variable mapping
+    if {[llength $mapping]} {Do refresh}
+}
 proc ::QuickBom::Compare {owner table head pairs} {
-    variable labels
+    variable labels; variable w
     if {![string is integer -strict $head] || $head<0 || $head>=[llength $table]-1} {error "\u8BF7\u8F93\u5165\u5305\u542B\u8868\u5934\u548C\u6570\u636E\u884C\u7684 BOM\u3002"}
     set pairs [Validate $pairs [llength [lindex $table $head 1]]]
     array set col $pairs
@@ -258,7 +324,15 @@ proc ::QuickBom::Compare {owner table head pairs} {
     set page [lindex [::QuickParts::Current $owner] 1]
     array set fields [ReadFields]
     set designCount 0
-    foreach pair [::QuickParts::Pages $page all] {
+    set allPages [::QuickParts::Pages $page all]
+    set totalPages [llength $allPages]
+    set pageIdx 0
+    foreach pair $allPages {
+        incr pageIdx
+        if {[winfo exists $w.status]} {
+            ::QuickTable::Status $w "\u6B63\u5728\u626B\u63CF\u539F\u7406\u56FE\u7B2C $pageIdx / $totalPages \u9875\u2026"
+            update idletasks
+        }
         foreach {pageKey p} $pair break
         foreach part [::QuickParts::Parts $p] {
             if {[incr designCount]>50000} {error "\u8BBE\u8BA1\u8FC7\u5927\uFF0C\u8BF7\u7F29\u5C0F\u6838\u5BF9\u8303\u56F4\u3002"}
@@ -327,10 +401,17 @@ proc ::QuickBom::Compare {owner table head pairs} {
                 set state "\u5F85\u6838\u5B9E"; set note "\u4E24\u4FA7\u5747\u65E0\u53EF\u8BFB\u503C"
             } elseif {$actual eq "" || $wanted eq ""} {
                 set state "\u7F3A\u9879"; set note [expr {$actual eq "" ? "\u539F\u7406\u56FE\u5C5E\u6027\u4E3A\u7A7A\u6216\u4E0D\u53EF\u8BFB\u53D6" : "BOM \u5355\u5143\u683C\u4E3A\u7A7A"}]
-            } elseif {$actual ne $wanted} {
-                set state "\u5DEE\u5F02"; set note "\u6587\u672C\u4E0D\u540C"
             } else {
-                set state "\u4E00\u81F4"; set note ""
+                set eqMode [EqualValues $id $actual $wanted]
+                if {$eqMode eq "exact"} {
+                    set state "\u4E00\u81F4"; set note ""
+                } elseif {$eqMode eq "rc"} {
+                    set state "\u4E00\u81F4"; set note "\u963B\u5BB9\u503C\u7B49\u4EF7"
+                } elseif {$eqMode eq "nocase"} {
+                    set state "\u4E00\u81F4"; set note "\u5FFD\u7565\u5927\u5C0F\u5199\u4E00\u81F4"
+                } else {
+                    set state "\u5DEE\u5F02"; set note "\u6587\u672C\u4E0D\u540C"
+                }
             }
             lappend results [Row $state $key $target $labels($id) $actual $wanted $numbers $note $criteria]
         }
@@ -473,11 +554,19 @@ proc ::QuickBom::Read {how} {
         set title [file tail $file]
         set selected 0
         if {[string equal -nocase [file extension $file] .xlsx]} {
+            $w configure -cursor watch
+            ::QuickTable::Status $w "\u6B63\u5728\u8BFB\u53D6 BOM \u8868\u683C\uFF0C\u8BF7\u7A0D\u5019\u2026"
+            update idletasks
             set names [lindex [ReadFile $file -1] 0]
+            $w configure -cursor ""
             set selected [ChooseSheet $names]
             if {$selected<0} {return}
         }
+        $w configure -cursor watch
+        ::QuickTable::Status $w "\u6B63\u5728\u8BFB\u53D6 BOM \u8868\u683C\uFF0C\u8BF7\u7A0D\u5019\u2026"
+        update idletasks
         foreach {book rows} [ReadFile $file $selected] break
+        $w configure -cursor ""
         if {[llength $book]} {
             if {$book ne $names} {error "\u5DE5\u4F5C\u8868\u5217\u8868\u5DF2\u6539\u53D8\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9\u6587\u4EF6\u3002"}
             append title "  /  [lindex $book $selected]"
@@ -490,9 +579,11 @@ proc ::QuickBom::Read {how} {
         set selection [Map $rows]
         if {![llength $selection]} {return}
     }
+    $w configure -cursor watch
     ::QuickTable::Status $w "\u6B63\u5728\u6838\u5BF9\u539F\u7406\u56FE\u5668\u4EF6\uFF0C\u8BF7\u7A0D\u5019\u2026"
     update idletasks
     set result [Compare $token $rows [lindex $selection 0] [lindex $selection 1]]
+    $w configure -cursor ""
     set path $file; set source $title; set sheet $rows; set mapping $selection; set records $result
     if {$how ne "refresh"} {
         set mode "\u4EC5\u95EE\u9898"
@@ -506,7 +597,9 @@ proc ::QuickBom::Read {how} {
 }
 proc ::QuickBom::Do {op} {
     variable w
-    if {[catch {Read $op} reason]} {
+    set failed [catch {Read $op} reason]
+    if {[winfo exists $w]} {$w configure -cursor ""}
+    if {$failed} {
         ::QuickTable::Status $w "\u5BF9\u6BD4\u672A\u5B8C\u6210\uFF0C\u539F\u5217\u8868\u4FDD\u6301\u4E0D\u53D8\u3002$reason" 1
     }
 }
@@ -602,6 +695,12 @@ proc ::QuickBom::Build {} {
         pack [::QuickTable::Button $a.$id $title [list ::QuickBom::Do $op] [expr {$id eq "file"}]] -side left -padx 2
     }
     $a.map configure -state disabled; $a.refresh configure -state disabled
+    foreach {id text var} [list rcequiv "\u963B\u5BB9\u503C\u7B49\u4EF7" ::QuickBom::rcEquiv nocase "\u5FFD\u7565\u5927\u5C0F\u5199" ::QuickBom::ignoreCase] {
+        checkbutton $a.$id -text $text -variable $var -command ::QuickBom::Reapply \
+            -font $::QuickTable::face -bg white -activebackground white -fg #193554 \
+            -selectcolor white -cursor hand2 -bd 0
+        pack $a.$id -side right -padx 5
+    }
     ::QuickTable::Label $w.top.source "\u652F\u6301 XLSX\u3001CSV \u548C TSV\uFF0C\u4E5F\u53EF\u4ECE Excel \u590D\u5236\u540E\u7C98\u8D34\u3002"
     $w.top.source configure -width 1
     pack $w.top.source -fill x -pady 6

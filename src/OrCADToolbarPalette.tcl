@@ -4,7 +4,8 @@
 namespace eval ::QuickPalette {
     variable Window .orcadQuickPalette
     variable Helper [file join $::OrCADWheel::Directory OrCADWheelZoom.exe]
-    foreach {key value} {TipTimer {} Area {} Drag {} Watch 0 Offset {} Layout {} WatchPipe {} WatchSerial 0 Rebuilding 0} {
+    variable OffsetPreference [::QuickPreferences::Path toolbar.offset]
+    foreach {key value} {TipTimer {} Area {} Drag {} Watch 0 Offset {} OffsetLoaded 0 Layout {} WatchPipe {} WatchSerial 0 Rebuilding 0} {
         if {![info exists $key]} {variable $key $value}
     }
     unset key value
@@ -72,6 +73,38 @@ proc ::QuickPalette::RememberOffset {x y width height area} {
     } else {
         set Offset [list right [expr {$r-$width-$x}] [expr {$y-$t}]]
     }
+}
+proc ::QuickPalette::LoadOffset {} {
+    variable Offset; variable OffsetPreference; variable OffsetLoaded
+    if {$OffsetLoaded} {return}
+    set OffsetLoaded 1
+    if {$OffsetPreference eq "" || ![file isfile $OffsetPreference]} {return}
+    if {[catch {set data [string trim [::QuickPreferences::Read $OffsetPreference]]}]} {return}
+    if {[regexp {^(left|right) (-?(?:0|[1-9][0-9]{0,4})) (-?(?:0|[1-9][0-9]{0,4}))$} $data _ anchor dx dy] &&
+        $dx >= -10000 && $dx <= 10000 && $dy >= -10000 && $dy <= 10000} {
+        set Offset [list $anchor $dx $dy]
+    }
+}
+proc ::QuickPalette::SaveOffset {} {
+    variable Offset; variable OffsetPreference
+    if {$OffsetPreference eq "" || [llength $Offset] != 3} {return}
+    if {[catch {::QuickPreferences::Write $OffsetPreference $Offset} reason]} {
+        ::QuickToolbar::Trace "offset save failed: $reason" {WARN toolbar offset save failed}
+    }
+}
+proc ::QuickPalette::ResetOffset {} {
+    variable Offset; variable OffsetPreference; variable OffsetLoaded
+    set Offset {}
+    set OffsetLoaded 1
+    if {$OffsetPreference ne "" && [file exists $OffsetPreference]} {
+        catch {file delete -- $OffsetPreference}
+    }
+}
+proc ::QuickPalette::EndDrag {} {
+    variable Drag
+    if {$Drag eq ""} {return}
+    set Drag {}
+    SaveOffset
 }
 proc ::QuickPalette::Photo {id size} {
     return [::QuickToolbarIcons::Photo ::QuickPalette::img_$id $id $size]
@@ -196,6 +229,7 @@ proc ::QuickPalette::Destroyed {widget} {
 }
 proc ::QuickPalette::Build {area} {
     variable Window; variable Watch; variable Offset; variable Layout
+    LoadOffset
     set w $Window
     set items [::QuickToolbar::Items]
     set count [llength $items]
@@ -217,7 +251,7 @@ proc ::QuickPalette::Build {area} {
     grid $w.grip -row 0 -column 0 -columnspan $columns -sticky ew
     bind $w.grip <ButtonPress-1> {::QuickPalette::StartDrag %X %Y}
     bind $w.grip <B1-Motion> {::QuickPalette::Move %X %Y}
-    bind $w.grip <ButtonRelease-1> {set ::QuickPalette::Drag {}}
+    bind $w.grip <ButtonRelease-1> ::QuickPalette::EndDrag
     bind $w <Escape> ::QuickPick::Cancel
     bind $w <Destroy> {::QuickPalette::Destroyed %W}
     set i 0
@@ -324,9 +358,13 @@ proc ::QuickPalette::StopWatch {} {
     catch {puts $p stop; flush $p}
     catch {close $p}
 }
+proc ::QuickPalette::RelayDesired {} {
+    return [expr {[CanWatch] && $::QuickToolbar::State ne "loaded" && $::QuickToolbar::Enabled}]
+}
 proc ::QuickPalette::StartWatch {} {
     variable Helper; variable WatchPipe; variable WatchSerial
     if {$WatchPipe ne "" || ![CanWatch]} {return 0}
+    if {[llength [info commands ::QuickFindKey::ToolbarActive]] && [::QuickFindKey::ToolbarActive]} {return 1}
     set generation [incr WatchSerial]
     if {[catch {
         set p [open [list | $Helper --watch-toolbar [pid]] r+]
@@ -406,6 +444,7 @@ proc ::QuickPalette::Hide {} {
 proc ::QuickPalette::Show {area {ticket {}}} {
     variable Window; variable Area; variable Layout; variable Offset; variable Rebuilding
     if {![llength [info commands ::toplevel]]} {error "\u5F53\u524D\u7A0B\u5E8F\u6CA1\u6709\u52A0\u8F7D Tk\u3002"}
+    LoadOffset
     set spec [LayoutSpec $area]
     if {![winfo exists $Window] || $Area eq "" || $Layout ne $spec} {
         set Area {}

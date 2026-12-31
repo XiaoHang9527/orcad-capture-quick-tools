@@ -267,6 +267,21 @@ check {[winfo ismapped $w]} "Find window not mapped"
 ::QuickFindKey::Close
 file delete $messages
 closesafe $w
+set reloc {}
+rename ::QuickPalette::Relocate ::QuickPalette::RealRelocate
+proc ::QuickPalette::Relocate {rect} {set ::reloc $rect}
+set channel [open $messages {WRONLY EXCL CREAT}]
+puts $channel "toolbar-watch-ready"
+puts $channel "area -1200 40 -200 760"
+close $channel
+set ::QuickFindKey::pipe [open $messages r]
+::QuickFindKey::Read $::QuickFindKey::pipe $::QuickFindKey::serial
+::QuickFindKey::Read $::QuickFindKey::pipe $::QuickFindKey::serial
+check {$reloc eq {-1200 40 -200 760}} "Merged relay did not forward toolbar area"
+::QuickFindKey::Close
+rename ::QuickPalette::Relocate {}
+rename ::QuickPalette::RealRelocate ::QuickPalette::Relocate
+file delete $messages
 puts "PASS: priority Find consumes the request immediately even after a recent native action"
 puts "PASS: schematic-only Find delivery, native deduplication, stale events and overrides"
 

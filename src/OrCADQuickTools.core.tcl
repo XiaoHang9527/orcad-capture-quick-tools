@@ -9,9 +9,9 @@
 # Alt+F8: reannotate the current page from left to right, top to bottom.
 # Alt+F9: reannotate all pages by position using existing page numbers.
 # Alt+F10: reset Page Number and Page Count only.
-# Alt+Shift+A: toggle accumulating unique references across selections.
+# Box-select copy (accumulate across pages): unbound by default.
 # Alt+R: move selected misplaced references into the current page range.
-# Alt+Shift+R: toggle copying references from each selection.
+# Box-select copy (replace mode): unbound by default.
 # Alt+S: list connected pins and off-page connectors directly from Capture.
 # Alt+Shift+S: invoke Capture Signals via the selected wire's context menu.
 
@@ -318,13 +318,13 @@ proc ::OrCADQuickTools::ActionDefinitions {} {
         [list "Reset All Page Numbers" "Alt+F10" \
             "\u4EC5\u91CD\u7F6E\u9875\u7801\u548C\u603B\u9875\u6570" \
             "::PageAutoAnnotate::Enabler" "::PageAutoAnnotate::RunPageNumbers" "Schematic"] \
-        [list "Accumulate Selected References Across Pages" "Alt+Shift+A" \
+        [list "Accumulate Selected References Across Pages" "" \
             "\u6846\u9009\u590D\u5236\u4F4D\u53F7\uFF08\u8DE8\u9875\u7D2F\u52A0\u5F00\u5173\uFF09" \
             "::QuickToolsHelp::Enabler" "::ReferenceCopy::ToggleAdd" "Schematic"] \
         [list "Fix Selected Part References To Current Page" "Alt+R" \
             "\u4FEE\u6B63\u6240\u9009\u65B0\u589E\u5668\u4EF6\u4F4D\u53F7\u5230\u5F53\u524D\u9875\u53F7\u6BB5" \
             "::PageReferenceFix::Enabler" "::PageReferenceFix::Run" "Schematic"] \
-        [list "Copy Selected References On Box Selection" "Alt+Shift+R" \
+        [list "Copy Selected References On Box Selection" "" \
             "\u6846\u9009\u590D\u5236\u4F4D\u53F7\uFF08\u8986\u76D6\u6A21\u5F0F\u5F00\u5173\uFF09" \
             "::QuickToolsHelp::Enabler" "::ReferenceCopy::ToggleReplace" "Schematic"] \
         [list "Navigate Schematic Net Connections" "Alt+S" \

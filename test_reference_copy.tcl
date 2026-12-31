@@ -16,6 +16,7 @@ if {[info exists ::env(ORCAD_BUNDLE_TEST_ENTRY)]} {set entry $::env(ORCAD_BUNDLE
 source $entry
 source $entry
 assert {$registrations==1 && $::ReferenceCopy::Mode eq "off"} "Expected a single listener and opt-in copying"
+assert {![info exists ::keys(Alt+Shift+R)] && ![info exists ::keys(Alt+Shift+A)]} "Reference copy should be unbound by default"
 set ::PartPreview::Enabled 0
 set ::active 1; set ::page pageOne; set ::point {-450 200}
 set ::selection {}; set ::reads 0; set ::writes 0; set ::logs {}; set ::clipboardText untouched
@@ -71,7 +72,7 @@ proc logged {phrase} {expr {[string first $phrase [lindex $::logs end]]>=0}}
 
 selectBox {r2 c}
 assert {$::writes==0 && $::reads==0} "Copy ran while off"
-$keys(Alt+Shift+R)
+::ReferenceCopy::ToggleReplace
 assert {$::ReferenceCopy::Mode eq "replace" && $::writes==0} "Enabling changed clipboard"
 drag {wire r10 unit1 r1 duplicate unit2 power r2 label r2 tpB tpA bad empty invalid}
 assert {$::reads==0 && $::writes==0} "Selection read inside native callback"
@@ -101,17 +102,17 @@ drag {r1 r2}; set ::page pageTwo; update idletasks
 set ::fail change; selectBox {r1 r2}
 set ::fail selection; selectBox {r1 r2}
 assert {[logged "\u63D0\u53D6\u4F4D\u53F7\u5931\u8D25"] && !$::ReferenceCopy::Busy} "Selection error leaked busy flag"
-set ::fail {}; drag {r2}; $keys(Alt+Shift+R); update idletasks
+set ::fail {}; drag {r2}; ::ReferenceCopy::ToggleReplace; update idletasks
 assert {$::writes==$before && $::ReferenceCopy::Mode eq "off"} "Stale or disabled selection written"
 puts "PASS: stale page, changed selection, non-schematic, selection failure and cancellation"
-$keys(Alt+Shift+R)
+::ReferenceCopy::ToggleReplace
 foreach ::fail {clear append mismatch get} {
     selectBox {r10 r1}
     assert {[logged "\u590D\u5236\u5230\u526A\u8D34\u677F\u5931\u8D25"] && [logged "R1,R10"] && ![logged "\u5DF2\u590D\u5236"]} "False clipboard success"
 }
 set ::fail {}; selectBox {r10 r1}
 assert {$::clipboardText eq "R1,R10" && [logged "\u5DF2\u590D\u5236"]} "No recovery on next gesture"
-$keys(Alt+Shift+R)
+::ReferenceCopy::ToggleReplace
 assert {![array size ::buffers]} "CString leaked"
 puts "PASS: clipboard failure, mismatched readback, retry on next gesture and pointer cleanup"
 
@@ -123,7 +124,7 @@ proc PageCall {page method} {
 foreach p [array names ::owner] {interp alias {} $p {} PageCall $p}
 set ::page pageOne
 set before $::writes
-$keys(Alt+Shift+A)
+::ReferenceCopy::ToggleAdd
 assert {$::ReferenceCopy::Mode eq "add" && $::writes==$before} "Accumulation should start empty"
 selectBox {r10 unit1 wire r1}
 assert {$::clipboardText eq "R1,R10,U301" && [logged "\u65B0\u589E 3 \u4E2A"]} "First group was not isolated"
@@ -146,21 +147,21 @@ set ::fail clear; selectBox {tpA}
 assert {[logged "C2,R2,TP1A"] && [logged "\u590D\u5236\u5230\u526A\u8D34\u677F\u5931\u8D25"]} "Failed clipboard attempt lost log"
 set ::fail {}; selectBox {tpB}
 assert {$::clipboardText eq "C2,R2,TP1A,TP1B"} "Failed clipboard attempt dropped a valid selection"
-drag {r10}; $keys(Alt+Shift+R); update idletasks
+drag {r10}; ::ReferenceCopy::ToggleReplace; update idletasks
 assert {$::clipboardText eq "C2,R2,TP1A,TP1B" && ![llength $::ReferenceCopy::Collected]} "Changing modes must cancel pending work and forget the list"
 selectBox {r10}; selectBox {c}
 assert {$::clipboardText eq "C2"} "Replace after add"
-$keys(Alt+Shift+A); selectBox {unit1}
+::ReferenceCopy::ToggleAdd; selectBox {unit1}
 assert {$::clipboardText eq "U301"} "Fresh accumulation mixed other mode values"
-$keys(Alt+Shift+A)
+::ReferenceCopy::ToggleAdd
 assert {$::ReferenceCopy::Mode eq "off" && $::clipboardText eq "U301" && ![llength $::ReferenceCopy::Collected]} "Toggle off must preserve clipboard only"
-$keys(Alt+Shift+A); selectBox r2
+::ReferenceCopy::ToggleAdd; selectBox r2
 assert {$::clipboardText eq "R2"} "Restart collection"
-$keys(Alt+Shift+A)
+::ReferenceCopy::ToggleAdd
 assert {![array size ::buffers]} "Leaked selection strings"
 puts "PASS: failed copy retained in list, switching modes, cancelling queued work and starting fresh"
 
-$keys(Alt+Shift+R)
+::ReferenceCopy::ToggleReplace
 set before $::writes
 set ::page pageOne; set ::selection {r1 c}
 fire OnLButtonDown; fire SelectBlock
@@ -187,7 +188,7 @@ fire OnLButtonDown; fire OnLButtonUp; update idletasks
 assert {$::writes==$before && [logged "\u5668\u4EF6\u53C2\u6570"] && [logged "R1"]} "Click preview was lost while copy was active"
 selectBox {r1}
 assert {$::clipboardText eq "R1" && [logged "\u5DF2\u590D\u5236"] && ![logged "\u5668\u4EF6\u53C2\u6570"]} "Single-part box also emitted preview"
-$keys(Alt+Shift+R)
+::ReferenceCopy::ToggleReplace
 set ::selection {r2}; fire OnLButtonUp; update idletasks
 assert {[logged "\u5668\u4EF6\u53C2\u6570"] && [logged "R2"] && $::clipboardText eq "R1"} "Disabling copy altered click preview"
 assert {![$::gate OnLButtonDown] && ![$::gate SelectBlock] && ![$::gate OnMouseWheel]} "Copy kept listening after toggle off"

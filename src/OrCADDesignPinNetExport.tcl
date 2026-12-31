@@ -89,7 +89,9 @@ proc ::DesignPinNetExport::Collect {design statsName} {
         lappend pages [list "$schematicNames($schematic) / $pageName" $page]
     }
     set rows {}; array set seenPages {}
-    foreach pageRecord [lsort -dictionary -index 0 $pages] {
+    set sortedPages [lsort -dictionary -index 0 $pages]
+    set totalPages [llength $sortedPages]
+    foreach pageRecord $sortedPages {
         foreach {pageName page} $pageRecord break
         if {[info exists seenPages($page)]} {continue}
         set seenPages($page) 1; incr stats(pages)
@@ -111,7 +113,8 @@ proc ::DesignPinNetExport::Collect {design statsName} {
             incr stats(pins) [llength $unitRows]
             foreach row $unitRows {lappend rows $row}
         }
-        puts "\u5168\u8BBE\u8BA1\u5F15\u811A-\u7F51\u7EDC\u8868\uFF1A\u5DF2\u8BFB\u53D6 $stats(pages) \u9875\u3001$stats(parts) \u4E2A\u5668\u4EF6\u5355\u5143\u3001$stats(pins) \u4E2A\u5F15\u811A\u3002"
+        puts "\u5168\u8BBE\u8BA1\u5F15\u811A-\u7F51\u7EDC\u8868\uFF1A\u6B63\u5728\u8BFB\u53D6\u7B2C $stats(pages)/$totalPages \u9875\uFF08$pageName\uFF09\uFF0C\u7D2F\u8BA1 $stats(parts) \u4E2A\u5668\u4EF6\u5355\u5143\u3001$stats(pins) \u4E2A\u5F15\u811A\u3002"
+        catch {update idletasks}
     }
     return $rows
 }

@@ -100,6 +100,98 @@ check {[winfo id $w]==$owner && [shown $w.view.options] && ![shown $b] &&
 set flips 0
 proc ::PartPreview::Toggle {} {incr ::flips; set ::PartPreview::Enabled [expr {!$::PartPreview::Enabled}]}
 set switch $w.view.options.preview.switch
+set cfgBtn $w.view.options.preview.config
+check {[shown $cfgBtn] && [winfo reqwidth $cfgBtn]<=[winfo width $cfgBtn]} "Preview config button missing or clipped"
+set cfgDraftBefore $::QuickKeys::Draft
+$cfgBtn invoke
+update
+set cw $::PartPreview::ConfigWindow
+check {[winfo exists $cw] && [winfo viewable $cw] && [llength $::PartPreview::ConfigDraft]==7} "Preview config dialog did not open"
+# Reject empty label and duplicate label
+$cw.editor.label delete 0 end
+$cw.editor.aliases delete 0 end
+$cw.editor.aliases insert 0 "Foo"
+$cw.editor.btns.add invoke
+check {[string first "\u663E\u793A\u540D\u79F0" [$cw.status cget -text]]>=0 && [llength $::PartPreview::ConfigDraft]==7} "Empty label accepted"
+$cw.editor.label insert 0 "Value"
+$cw.editor.btns.add invoke
+check {[string first "\u91CD\u590D" [$cw.status cget -text]]>=0 && [llength $::PartPreview::ConfigDraft]==7} "Duplicate label accepted"
+# Add custom field, edit it, hide Description (row 3), move custom field up, save
+$cw.editor.label delete 0 end
+$cw.editor.label insert 0 "\u6D4B\u8BD5\u5C5E\u6027"
+$cw.editor.aliases delete 0 end
+$cw.editor.aliases insert 0 "Custom_A, Custom_B"
+$cw.editor.btns.add invoke
+check {[llength $::PartPreview::ConfigDraft]==8 && [lindex $::PartPreview::ConfigDraft end] eq [list 1 "\u6D4B\u8BD5\u5C5E\u6027" {Custom_A Custom_B} {}]} "Custom field add failed"
+$cw.top.up invoke
+check {[lindex $::PartPreview::ConfigDraft 6 1] eq "\u6D4B\u8BD5\u5C5E\u6027"} "Move up failed"
+$cw.editor.aliases delete 0 end
+$cw.editor.aliases insert 0 "Custom_A, Custom_C"
+$cw.editor.btns.update invoke
+check {[lindex $::PartPreview::ConfigDraft 6 2] eq {Custom_A Custom_C}} "Update row failed"
+::QuickTable::Select $cw.table 3
+$cw.top.toggle invoke
+check {[lindex $::PartPreview::ConfigDraft 3 0] eq "0"} "Toggle hide failed"
+$cw.bar.save invoke
+update
+check {![winfo exists $cw] && [file isfile $::PartPreview::FieldsPreference] && [string first "\u7ACB\u5373\u751F\u6548" [$w.note.info cget -text]]>=0} "Preview config save feedback missing"
+check {$::QuickKeys::Draft eq $cfgDraftBefore && [list [winfo width $w] [winfo height $w]] eq $normalSize} "Preview config changed shortcut draft or dialog size"
+set qpLabels {}
+foreach item [::QuickParts::Fields] {lappend qpLabels [lindex $item 0]}
+check {[lsearch -exact $qpLabels "\u6D4B\u8BD5\u5C5E\u6027"]>=0 && [lsearch -exact $qpLabels "\u63CF\u8FF0"]>=0} "QuickParts::Fields linkage failed"
+# Reopen to confirm persistence, then test schematic property scan picker
+$cfgBtn invoke
+update
+check {[llength $::PartPreview::ConfigDraft]==8 && [lindex $::PartPreview::ConfigDraft 3 0] eq "0" && [lindex $::PartPreview::ConfigDraft 6 1] eq "\u6D4B\u8BD5\u5C5E\u6027"} "Preview config did not persist"
+check {[shown $cw.top.scan]} "Scan button missing"
+rename ::PartPreview::ScanProperties ::PartPreview::RealScanProperties
+proc ::PartPreview::ScanProperties {{scope auto}} {
+    return [list design 12 [list \
+        {Value 12 10K 0} \
+        {Footprint_Alt 5 0402 0} \
+        {Tolerance 9 1% 0} \
+        {Color 12 Black 1}]]
+}
+$cw.top.scan invoke
+update
+set sw $::PartPreview::ScanWindow
+check {[winfo exists $sw] && [winfo viewable $sw]} "Scan dialog did not open"
+# System property Color hidden by default; unconfigured Tolerance (9) sorted ahead of Footprint_Alt (5) and configured Value (12)
+check {[llength $::PartPreview::ScanFiltered]==3} "System property not hidden by default"
+check {[lindex $::PartPreview::ScanRows [lindex $::PartPreview::ScanFiltered 0] 1] eq "Tolerance"} "Unconfigured high-count property not sorted first"
+# Filter live via ScanQuery
+set ::PartPreview::ScanQuery "Tol"
+update
+check {[llength $::PartPreview::ScanFiltered]==1} "Scan filter failed"
+set ::PartPreview::ScanQuery ""
+update
+# Toggle system property visibility on then back off
+$sw.top.sys invoke
+update
+check {[llength $::PartPreview::ScanFiltered]==4} "Show system properties toggle failed"
+$sw.top.sys invoke
+update
+check {[llength $::PartPreview::ScanFiltered]==3} "Hide system properties toggle failed"
+# Select Tolerance (row 0) and batch add
+::PartPreview::FlipScan 0
+$sw.bar.add invoke
+update
+check {![winfo exists $sw] && [llength $::PartPreview::ConfigDraft]==9 && [lindex $::PartPreview::ConfigDraft end 1] eq "Tolerance"} "Batch add from scan failed"
+# Open scan again and append Footprint_Alt to row 2 (封装)
+$cw.top.scan invoke
+update
+::QuickTable::Select $cw.table 2
+::PartPreview::FlipScan 0
+$sw.bar.append invoke
+update
+check {![winfo exists $sw] && [lsearch -exact [lindex $::PartPreview::ConfigDraft 2 2] Footprint_Alt]>=0} "Append alias from scan failed"
+rename ::PartPreview::ScanProperties {}
+rename ::PartPreview::RealScanProperties ::PartPreview::ScanProperties
+$cw.bar.reset invoke
+$cw.bar.save invoke
+update
+check {![winfo exists $cw] && ![file exists $::PartPreview::FieldsPreference]} "Preview config reset did not clean file"
+puts "PASS: preview field configuration dialog, schematic scan picker, validation, linkage to QuickParts::Fields, persistence and reset"
 $switch invoke
 update
 check {!$::PartPreview::Enabled && $flips==1 && [$switch cget -text] eq "\u5DF2\u5173\u95ED"} "Options handler"

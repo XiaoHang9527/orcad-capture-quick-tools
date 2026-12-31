@@ -8,6 +8,7 @@ namespace eval ::QuickUpdate {
     foreach {name initial} {
         Channel {} Timer {} Bytes {} Operation {} Release {} Phase idle Message {}
         Initialized 0 Enabled 1 Startup {} NoticeTimer {}
+        ProgressTimer {} ProgressStep 0 StartedAt 0
     } {
         if {![info exists $name]} {variable $name $initial}
     }
@@ -145,16 +146,68 @@ proc ::QuickUpdate::Changes {} {
             -message "\u8BF7\u5728\u6D4F\u89C8\u5668\u4E2D\u6253\u5F00\u4EE5\u4E0B\u5730\u5740\u3002\n$url"
     }
 }
+proc ::QuickUpdate::StatusText {} {
+    variable Phase; variable Message; variable StartedAt
+    if {[lsearch -exact {checking downloading preparing} $Phase] >= 0 && $StartedAt > 0} {
+        set elapsed [expr {[clock seconds] - $StartedAt}]
+        if {$elapsed >= 1} {return "$Message\uFF08\u5DF2\u8017\u65F6 $elapsed \u79D2\uFF09"}
+    }
+    return $Message
+}
+proc ::QuickUpdate::StopProgress {} {
+    variable ProgressTimer; variable ProgressStep
+    if {$ProgressTimer ne ""} {after cancel $ProgressTimer; set ProgressTimer ""}
+    set ProgressStep 0
+    if {![llength [info commands ::winfo]]} {return}
+    set p $::QuickKeys::Window.view.about.update
+    if {[winfo exists $p.progress]} {
+        catch {$p.progress delete bar}
+        catch {grid remove $p.progress}
+    }
+}
+proc ::QuickUpdate::TickProgress {} {
+    variable ProgressTimer; variable ProgressStep; variable Phase
+    set ProgressTimer ""
+    if {[lsearch -exact {checking downloading preparing} $Phase] < 0} {
+        StopProgress
+        return
+    }
+    if {![llength [info commands ::winfo]]} {return}
+    set p $::QuickKeys::Window.view.about.update
+    if {![winfo exists $p.progress] || ![winfo exists $p.status]} {return}
+    set width [winfo width $p.progress]
+    if {$width < 20} {set width [winfo reqwidth $p.progress]}
+    if {$width < 20} {set width 240}
+    set height [winfo height $p.progress]
+    if {$height < 4} {set height 6}
+    set bar [expr {$width / 3}]
+    if {$bar < 48} {set bar 48}
+    if {$bar > $width} {set bar $width}
+    set travel [expr {$width + $bar}]
+    set x [expr {($ProgressStep * 14) % $travel - $bar}]
+    $p.progress delete bar
+    $p.progress create rectangle $x 0 [expr {$x + $bar}] $height -fill #155ca2 -outline {} -tags bar
+    incr ProgressStep
+    $p.status configure -text [StatusText]
+    set ProgressTimer [after 80 ::QuickUpdate::TickProgress]
+}
+proc ::QuickUpdate::Resize {u width pad} {
+    set wrap [expr {$width - 2 * $pad}]
+    if {$wrap >= 120 && [winfo exists $u.status]} {
+        $u.status configure -wraplength $wrap
+    }
+}
 proc ::QuickUpdate::Render {} {
-    variable Phase; variable Message
+    variable Phase; variable Message; variable ProgressTimer
+    set busy [expr {[lsearch -exact {checking downloading preparing} $Phase] >= 0}]
+    if {!$busy} {StopProgress}
     if {![llength [info commands ::winfo]]} {return}
     set p $::QuickKeys::Window.view.about.update
     if {![winfo exists $p.status]} {return}
-    set busy [expr {[lsearch -exact {checking downloading preparing} $Phase] >= 0}]
     $p.check configure -state [expr {$busy ? "disabled" : "normal"}] -text "\u68C0\u67E5\u66F4\u65B0"
     grid remove $p.notes $p.download $p.folder $p.upgrade
     set color #354e6c
-    set text $Message
+    set text [StatusText]
     switch -- $Phase {
         idle {set text "\u4F18\u5148\u4ECE Gitee \u68C0\u67E5\u66F4\u65B0\uFF0C\u65E0\u6CD5\u83B7\u53D6\u65F6\u81EA\u52A8\u5207\u6362\u5230 GitHub\u3002"}
         checking {$p.check configure -text "\u6B63\u5728\u68C0\u67E5\u2026"}
@@ -166,11 +219,16 @@ proc ::QuickUpdate::Render {} {
         error {set color #a53621}
     }
     $p.status configure -text $text -fg $color
+    if {$busy} {
+        grid $p.progress
+        if {$ProgressTimer eq ""} {TickProgress}
+    }
 }
 proc ::QuickUpdate::Failure {code} {
-    variable Phase; variable Message; variable Release
+    variable Phase; variable Message; variable Release; variable StartedAt
     set Phase error
     set Release {}
+    set StartedAt 0
     switch -- $code {
         NETWORK {set Message "\u65E0\u6CD5\u8FDE\u63A5\u66F4\u65B0\u6E90\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u6216\u7A0D\u540E\u91CD\u8BD5\u3002"}
         TIMEOUT {set Message "\u8BF7\u6C42\u8D85\u65F6\uFF0C\u8BF7\u7A0D\u540E\u91CD\u65B0\u68C0\u67E5\u3002"}
@@ -191,7 +249,8 @@ proc ::QuickUpdate::Failure {code} {
     Render
 }
 proc ::QuickUpdate::Reply {action line} {
-    variable Phase; variable Message; variable Release
+    variable Phase; variable Message; variable Release; variable StartedAt
+    set StartedAt 0
     if {[regexp {^ERROR ([A-Z]+)$} $line _ code]} {Failure $code; return}
     if {![regexp {^(OK|SAVED|QUEUED) ([0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}) ([0-9]{4}\.[0-9]{2}\.[0-9]{2}) ([0-9a-f]{64}) (github|gitee)$} \
             $line _ result version date checksum source]} {Failure REPLY; return}
@@ -217,7 +276,7 @@ proc ::QuickUpdate::Reply {action line} {
         set Message "v$version \u5DF2\u4E0B\u8F7D\u5E76\u901A\u8FC7 SHA-256 \u6821\u9A8C\uFF0C\u5C1A\u672A\u5B89\u88C5\u3002"
     } elseif {$action eq "upgrade" && $result eq "QUEUED" && $info eq $Release} {
         set Phase queued
-        set Message "v$version \u5C1A\u672A\u5B89\u88C5\uFF0C\u8BF7\u5728\u5347\u7EA7\u7A97\u53E3\u9009\u62E9\u7248\u672C\u5E76\u786E\u8BA4\u3002"
+        set Message "v$version \u5C1A\u672A\u5B89\u88C5\u3002\u72EC\u7ACB\u5347\u7EA7\u7A97\u53E3\u5DF2\u6253\u5F00\uFF0C\u8BF7\u5728\u5347\u7EA7\u7A97\u53E3\u70B9\u201C\u786E\u8BA4\u5347\u7EA7\u201D\u540E\uFF0C\u624B\u52A8\u4FDD\u5B58\u56FE\u7EB8\u5E76\u5173\u95ED Cadence / Capture\uFF0C\u9000\u51FA\u540E\u5C06\u81EA\u52A8\u5F00\u59CB\u5B89\u88C5\u3002"
     } else {
         Failure REPLY
         return
@@ -229,11 +288,12 @@ proc ::QuickUpdate::Reply {action line} {
     }
 }
 proc ::QuickUpdate::Finish {pipe {errorCode ""}} {
-    variable Channel; variable Timer; variable Bytes; variable Operation
+    variable Channel; variable Timer; variable Bytes; variable Operation; variable StartedAt
     if {$Channel eq "" || $pipe ne $Channel} {return}
     if {$Timer ne ""} {after cancel $Timer}
     set Timer ""
     set Channel ""
+    set StartedAt 0
     catch {fileevent $pipe readable {}}
     # Keep nonblocking mode at close, including timeout and helper failure.
     catch {close $pipe}
@@ -259,7 +319,7 @@ proc ::QuickUpdate::Connect {arguments} {
 }
 proc ::QuickUpdate::Start {action} {
     variable Channel; variable Phase; variable Release
-    variable Timer; variable Bytes; variable Message; variable Operation
+    variable Timer; variable Bytes; variable Message; variable Operation; variable StartedAt
     if {$Channel ne ""} {return}
     set version $::QuickToolsHelp::ToolsVersion
     set timeout 45000
@@ -271,18 +331,19 @@ proc ::QuickUpdate::Start {action} {
         set args [list --quick-check $version]
         set Release {}
         set Phase checking
-        set Message "\u6B63\u5728\u68C0\u67E5\u516C\u5F00\u7248\u672C\uFF0C\u53EF\u4EE5\u7EE7\u7EED\u4F7F\u7528 Capture\u3002"
+        set Message "\u6B63\u5728\u68C0\u67E5\u516C\u5F00\u7248\u672C\uFF0C\u8BF7\u7A0D\u5019\u2026"
     } elseif {$action eq "download" && $Phase eq "available" && [llength $Release] == 4} {
         set args [linsert $Release 0 --quick-download $version]
         set Phase downloading
-        set Message "\u6B63\u5728\u4E0B\u8F7D\u5E76\u6821\u9A8C v[lindex $Release 0]\uFF0C\u4E0D\u4F1A\u81EA\u52A8\u5B89\u88C5\u3002"
+        set Message "\u6B63\u5728\u4E0B\u8F7D\u5E76\u6821\u9A8C v[lindex $Release 0]\uFF0C\u4E0D\u4F1A\u81EA\u52A8\u5B89\u88C5\u2026"
     } elseif {$action eq "upgrade" && ($Phase eq "available" || $Phase eq "saved") && [llength $Release] == 4} {
         set args [linsert $Release 0 --quick-upgrade $version]
         lappend args [pid]
         set Phase preparing
-        set Message "\u6B63\u5728\u51C6\u5907 v[lindex $Release 0] \u5E76\u9A8C\u8BC1\u7B7E\u540D\uFF0C\u8BF7\u7A0D\u5019\u3002"
+        set Message "\u6B63\u5728\u9A8C\u8BC1\u7B7E\u540D\u3001\u4E0B\u8F7D v[lindex $Release 0] \u5E76\u6253\u5F00\u72EC\u7ACB\u5347\u7EA7\u7A97\u53E3\uFF08\u7A0D\u540E\u9700\u624B\u52A8\u5173\u95ED Cadence / Capture\uFF09\u2026"
         set timeout 65000
     } else {return}
+    set StartedAt [clock seconds]
     Dismiss
     set Operation $action
     set Bytes ""
@@ -321,16 +382,21 @@ proc ::QuickUpdate::Panel {p pad gap} {
         -command ::QuickUpdate::Toggle -font $::QuickKeys::Small -bg $bg -activebackground $bg \
         -fg #254661 -selectcolor white -cursor hand2 -bd 0 -anchor w
     label $u.status -bg $bg -font $font -anchor w -justify left -width 1
+    canvas $u.progress -height 6 -bg #d7e4f2 -highlightthickness 0 -bd 0
+    bind $u.progress <Destroy> ::QuickUpdate::StopProgress
+    bind $u <Configure> [list ::QuickUpdate::Resize $u %w $pad]
     grid $p.version -in $u -row 0 -column 0 -sticky w
     grid $u.date -row 0 -column 1 -sticky w -padx $pad
     grid $u.notes -row 0 -column 2 -sticky e -padx $pad
     grid $u.check -row 0 -column 3 -sticky e
     grid $u.status -row 1 -column 0 -columnspan 4 -sticky we -pady $pad
-    grid $u.daily -row 2 -column 0 -columnspan 2 -sticky w
-    foreach id {download folder} {grid $u.$id -row 2 -column 2 -sticky e -padx $pad}
-    grid $u.upgrade -row 2 -column 3 -sticky e
+    grid $u.progress -row 2 -column 0 -columnspan 4 -sticky we -pady [list 0 $pad]
+    grid remove $u.progress
+    grid $u.daily -row 3 -column 0 -columnspan 2 -sticky w
+    foreach id {download folder} {grid $u.$id -row 3 -column 2 -sticky e -padx $pad}
+    grid $u.upgrade -row 3 -column 3 -sticky e
     grid columnconfigure $u 2 -weight 1
-    grid rowconfigure $u 2 -minsize [expr {[font metrics $font -linespace]+6*$gap}]
+    grid rowconfigure $u 3 -minsize [expr {[font metrics $font -linespace]+6*$gap}]
     pack $u -fill x -padx $pad
     Render
 }

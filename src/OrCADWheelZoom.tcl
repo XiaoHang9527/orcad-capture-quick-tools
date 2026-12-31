@@ -272,6 +272,10 @@ proc ::OrCADWheel::Disable {} {
     if {$CheckTimer != ""} {after cancel $CheckTimer; set CheckTimer ""}
     if {$StateFile ne ""} {RequestStop}
     if {[llength [info commands ::QuickFindKey::Start]]} {::QuickFindKey::Start}
+    if {[llength [info commands ::QuickPalette::Visible]] && [::QuickPalette::Visible] &&
+        (![llength [info commands ::QuickFindKey::ToolbarActive]] || ![::QuickFindKey::ToolbarActive])} {
+        ::QuickPalette::StartWatch
+    }
 }
 
 proc ::OrCADWheel::Toggle {} {

@@ -45,7 +45,8 @@ proc DboState {} {
 }
 proc stateCommand {id method args} {
     switch -- $method {
-        OK {return $::okay($id)}
+        OK - Succeeded {return $::okay($id)}
+        Code {return [expr {$::okay($id) ? 0 : 1022}]}
         -delete {unset ::okay($id); rename $id {}; incr ::stateDeletes}
         default {error "Unexpected state method: $method"}
     }
@@ -65,6 +66,18 @@ proc partCommand {object method arguments} {
         }
         GetReference {set ::buffer([lindex $arguments 0]) $::fallbackReference; return}
         GetPartValue {set ::buffer([lindex $arguments 0]) fallbackValue; return}
+        NewEffectivePropsIter {
+            set iterId ep[incr ::iterSeq]
+            set entries {}
+            foreach k [lsort [array names ::properties "$object,*"]] {
+                set propName [string range $k [expr {[string length $object]+1}] end]
+                lappend entries [list $propName $::properties($k)]
+            }
+            set ::epEntries($iterId) $entries
+            set ::epIndex($iterId) 0
+            interp alias {} $iterId {} effIterCmd $iterId
+            return $iterId
+        }
         default {error "Unexpected database method, must never write: $method"}
     }
 }
@@ -73,6 +86,7 @@ rename ::PartPreview::Emit ::PartPreview::RealEmit
 proc ::PartPreview::Emit {message} {lappend ::output $message}
 set ::fallbackReference R999
 set ::PartPreview::Preference [file join $::env(TEMP) OrCADPreviewTest-[pid]-[clock clicks] enabled]
+set ::PartPreview::FieldsPreference [file join [file dirname $::PartPreview::Preference] part-preview.fields]
 
 ::PartPreview::Initialize
 ::PartPreview::Initialize
@@ -166,8 +180,10 @@ assert {[llength $::output]==$count} "Disabled feature still printed"
 set f [open $::PartPreview::Preference r]; set saved [read $f]; close $f
 assert {$saved eq "0"} "Preference not persisted"
 set testPreference $::PartPreview::Preference
+set testFieldsPreference $::PartPreview::FieldsPreference
 source [file join [file dirname [info script]] src OrCADPartPreview.tcl]
 set ::PartPreview::Preference $testPreference
+set ::PartPreview::FieldsPreference $testFieldsPreference
 # Re-source reloads only procedure bodies, never re-registers or resets enabled.
 ::PartPreview::Initialize
 assert {!$::PartPreview::Enabled && [llength $::events]==1} "Reload duplicated event or reset preference"
@@ -183,6 +199,143 @@ assert {!$::PartPreview::Enabled} "Startup ignored saved disabled preference"
 set f [open $::PartPreview::Preference r]; set saved [read $f]; close $f
 assert {$saved eq "1" && $::PartPreview::Enabled} "Enable preference not saved"
 file delete $::PartPreview::Preference
+# --- Field configuration unit tests ---
+::PartPreview::ResetConfig
+set defaultCfg [::PartPreview::DefaultConfig]
+assert {[llength $defaultCfg] == 7} "Unexpected default field count"
+assert {[::PartPreview::ParseAliases " Foo, Bar\uFF0CFoo , \n Baz "] eq {Foo Bar Baz}} "Alias parsing failed"
+foreach bad [list \
+    {} \
+    [list [list 0 Value {Value} GetPartValue]] \
+    [list [list 1 {} {Value} GetPartValue]] \
+    [list [list 1 Value {Value} GetPartValue] [list 1 value {Other} {}]] \
+    [list [list 1 Custom {} {}]] \
+    [list [list 2 Value {Value} GetPartValue]] \
+    [list [list 1 Value {Value} ExecArbitraryMethod]]] {
+    assert {[catch {::PartPreview::NormalizeConfig $bad}]} "Invalid field config accepted: $bad"
+}
+foreach badFile [list {set ::injected 1} {OrCADQuickTools-PreviewFields-1 {}} [list OrCADQuickTools-PreviewFields-1 [list [list 1 Bad {A} {puts evil}]]]] {
+    ::PartPreview::WriteConfigFile $::PartPreview::FieldsPreference $badFile
+    ::PartPreview::InvalidateConfig
+    assert {[::PartPreview::ConfiguredRows] eq $defaultCfg && ![info exists ::injected]} "Corrupt/unsafe config did not fall back safely"
+}
+# Save custom field, reorder, and hide Description; verify Display updates immediately
+set customCfg $defaultCfg
+lset customCfg 3 0 0
+set customCfg [linsert $customCfg 0 [list 1 "\u6D4B\u8BD5\u5B57\u6BB5" {MissingKey Custom_Alt} {}]]
+set ::properties(partA,Custom_Alt) "ALT-VAL-42"
+::PartPreview::SaveConfig $customCfg
+assert {[file isfile $::PartPreview::FieldsPreference]} "FieldsPreference not written"
+set ::selection partA
+set ::PartPreview::Enabled 1
+set ::output {}
+rename ::PartPreview::Emit ::PartPreview::RealEmit2
+proc ::PartPreview::Emit {message} {lappend ::output $message}
+::PartPreview::OnCommand OnLButtonUp; update idletasks
+set cfgOut [lindex $::output 0]
+assert {[string first "\u6D4B\u8BD5\u5B57\u6BB5\uFF1AALT-VAL-42\n" $cfgOut] == [string first "\n" $cfgOut]+1} "Custom field not placed first or alias priority failed"
+assert {[string first "\u63CF\u8FF0\uFF1A" $cfgOut] < 0} "Hidden Description still shown in preview"
+set allLabels {}
+foreach item [::PartPreview::AllFields] {lappend allLabels [lindex $item 0]}
+assert {[lsearch -exact $allLabels "\u6D4B\u8BD5\u5B57\u6BB5"] >= 0 && [lsearch -exact $allLabels "\u63CF\u8FF0"] >= 0} "AllFields lost hidden or custom field"
+rename ::PartPreview::Emit {}
+rename ::PartPreview::RealEmit2 ::PartPreview::Emit
+# Reset restores defaults and deletes the custom file
+::PartPreview::ResetConfig
+assert {![file exists $::PartPreview::FieldsPreference] && [::PartPreview::ConfiguredRows] eq $defaultCfg} "ResetConfig failed"
+
+# --- Read-only schematic property scanning tests ---
+set ::iterSeq 0
+set ::vTypes 0; set ::vTypeDeletes 0
+set ::ints 0; set ::intDeletes 0
+proc DboTclHelper_sMakeDboValueType {} {incr ::vTypes; return vt$::vTypes}
+proc DboTclHelper_sDeleteDboValueType {p} {incr ::vTypeDeletes}
+proc DboTclHelper_sMakeInt {} {incr ::ints; return int$::ints}
+proc DboTclHelper_sDeleteInt {p} {incr ::intDeletes}
+proc effIterCmd {iterId method namePtr valPtr typePtr editPtr} {
+    assert {$method eq "NextEffectiveProp"} "Unexpected iter method: $method"
+    set st [DboState]
+    set idx $::epIndex($iterId)
+    set entries $::epEntries($iterId)
+    if {$idx >= [llength $entries]} {
+        set ::okay($st) 0
+        return $st
+    }
+    foreach {n v} [lindex $entries $idx] break
+    set ::buffer($namePtr) $n
+    set ::buffer($valPtr) $v
+    incr ::epIndex($iterId)
+    return $st
+}
+proc delete_DboEffectivePropsIter {iterId} {
+    unset ::epEntries($iterId); unset ::epIndex($iterId)
+    rename $iterId {}
+}
+proc makeListIter {prefix items nextMethod} {
+    set id ${prefix}[incr ::iterSeq]
+    set ::listItems($id) $items
+    set ::listIdx($id) 0
+    interp alias {} $id {} listIterCmd $id $nextMethod
+    return $id
+}
+proc listIterCmd {id expected method state} {
+    assert {$method eq $expected} "Unexpected list iter method: $method"
+    set i $::listIdx($id)
+    if {$i >= [llength $::listItems($id)]} {return NULL}
+    incr ::listIdx($id)
+    return [lindex $::listItems($id) $i]
+}
+proc delete_DboLibViewsIter {id} {unset ::listItems($id); unset ::listIdx($id); rename $id {}}
+proc delete_DboSchematicPagesIter {id} {unset ::listItems($id); unset ::listIdx($id); rename $id {}}
+proc delete_DboPagePartInstsIter {id} {unset ::listItems($id); unset ::listIdx($id); rename $id {}}
+set ::IterDefs_SCHEMATICS 1
+proc DboViewToDboSchematic {v} {return schemA}
+proc DboLibToDboDesign {l} {return $l}
+proc pageA {method args} {
+    switch -- $method {
+        GetContainingLib {return designA}
+        NewPartInstsIter {return [makeListIter pi {partA partB} NextPartInst]}
+        default {error "Unexpected pageA method: $method"}
+    }
+}
+proc designA {method args} {
+    switch -- $method {
+        NewViewsIter {return [makeListIter vw {viewA} NextView]}
+        default {error "Unexpected designA method: $method"}
+    }
+}
+proc schemA {method args} {
+    switch -- $method {
+        NewPagesIter {return [makeListIter pg {pageA} NextPage]}
+        default {error "Unexpected schemA method: $method"}
+    }
+}
+set ::properties(partA,Color) "Black"
+set ::properties(partB,Primitive) "YES"
+set ::properties(partA,Tolerance) "1%"
+set ::properties(partB,Tolerance) "5%"
+set ::properties(partA,Value) "10K"
+set ::properties(partB,Value) "100nF"
+set ::selection {partA}
+set ::page pageA
+set ::active 1
+set scanSel [::PartPreview::ScanProperties auto]
+assert {[lindex $scanSel 0] eq "selected" && [lindex $scanSel 1] == 1} "Auto scan did not prefer selected part"
+array unset scanMap
+foreach row [lindex $scanSel 2] {set scanMap([lindex $row 0]) $row}
+assert {[info exists scanMap(Tolerance)] && [lindex $scanMap(Tolerance) 1] == 1 && [lindex $scanMap(Tolerance) 2] eq "1%" && ![lindex $scanMap(Tolerance) 3]} "Missing scanned Tolerance"
+assert {[info exists scanMap(Color)] && [lindex $scanMap(Color) 3] == 1} "Color should be flagged as system property"
+set ::selection {}
+set scanAll [::PartPreview::ScanProperties auto]
+assert {[lindex $scanAll 0] eq "design" && [lindex $scanAll 1] == 2} "Auto scan did not fall back to design"
+array unset scanMap
+foreach row [lindex $scanAll 2] {set scanMap([lindex $row 0]) $row}
+assert {[lindex $scanMap(Tolerance) 1] == 2} "Design scan count mismatch for Tolerance"
+assert {[info exists scanMap(Primitive)] && [lindex $scanMap(Primitive) 3] == 1} "Primitive should be flagged as system property"
+assert {[catch {::PartPreview::ScanProperties selected}]} "Empty selection must error when scope is selected"
+assert {$::strings==$::stringDeletes && $::states==$::stateDeletes && $::vTypes==$::vTypeDeletes && $::ints==$::intDeletes} "Scan leaked temporary DBO objects"
+unset ::properties(partA,Color) ::properties(partB,Primitive) ::properties(partA,Tolerance) ::properties(partB,Tolerance)
+
 file delete [file dirname $::PartPreview::Preference]
 assert {$::PartPreview::Pending eq "" && !$::PartPreview::Busy} "Preview leaked idle callbacks"
-puts "PASS: native click/deferred reads, generic custom fields, aliases/fallback, dedup/changed properties, invalid selections, enum, errors, reload/preference, log and pointer cleanup; no database writes"
+puts "PASS: native click/deferred reads, generic custom fields, aliases/fallback, dedup/changed properties, invalid selections, enum, errors, reload/preference, field config UI helpers, schematic property scan, log and pointer cleanup; no database writes"

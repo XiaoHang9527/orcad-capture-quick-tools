@@ -123,9 +123,17 @@ proc ::NetReview::CheckDuplicates {owner target members} {
     error "\u540C\u9875\u8DE8\u9875\u7B26\u5DF2\u6539\u53D8\uFF0C\u8BF7\u91CD\u65B0\u68C0\u67E5\u3002"
 }
 proc ::NetReview::Index {page cacheName} {
+    variable w
     upvar 1 $cacheName cache
     set cache(bus) 0; set cache(off) {}; set cache(symbols) {}
-    foreach pair [::QuickParts::Pages $page all] {
+    set allPages [::QuickParts::Pages $page all]
+    set total [llength $allPages]; set idx 0
+    foreach pair $allPages {
+        incr idx
+        if {[winfo exists $w.status] && ($idx == 1 || $idx % 10 == 0 || $idx == $total)} {
+            ::QuickTable::Status $w "\u6B63\u5728\u68C0\u67E5\u7B2C $idx / $total \u9875\u8DE8\u9875\u7B26\u2026"
+            update idletasks
+        }
         set p [lindex $pair 1]
         ::QuickNetData::Page $p cache 1
         foreach obj [PageSymbols $p] {
@@ -289,12 +297,18 @@ proc ::NetReview::Spelling {nets} {
 }
 
 proc ::NetReview::Collect {owner} {
+    variable w
     set page [lindex [::QuickParts::Current $owner] 1]
     set all {}; set issues {}; set count 0; set unresolved 0; set read 0
     set flats [Flats $page]
+    set totalFlats [llength $flats]
     Index $page cache
     foreach flat $flats {
         incr count
+        if {[winfo exists $w.status] && ($count == 1 || $count % 25 == 0 || $count == $totalFlats)} {
+            ::QuickTable::Status $w "\u6B63\u5728\u68C0\u67E5\u7B2C $count / $totalFlats \u6761\u7269\u7406\u7F51\u7EDC\u2026"
+            update idletasks
+        }
         if {[catch {ReadFlat $flat cache} record]} {
             set record [list "" "" 0 {} {} [list "\u7B2C $count \u4E2A\u7269\u7406\u7F51\u7EDC\u8BFB\u53D6\u5931\u8D25\u3002$record"]]
         }
@@ -472,12 +486,14 @@ proc ::NetReview::Scan {} {
     array unset ignored
     Refresh
     $w configure -cursor watch
+    if {[winfo exists $w.top.head.scan]} {$w.top.head.scan configure -state disabled}
     ::QuickTable::Status $w "\u6B63\u5728\u6309\u7269\u7406\u7F51\u7EDC\u68C0\u67E5\u5F15\u811A\u548C\u8DE8\u9875\u7B26\uFF0C\u8BF7\u7A0D\u5019\u2026"
     update idletasks
     set failed [catch {foreach {count issues unverified buses} [Collect $token] break} why]
     set busy 0
     if {![winfo exists $w]} {return}
     $w configure -cursor ""
+    if {[winfo exists $w.top.head.scan]} {$w.top.head.scan configure -state normal}
     Refresh
     if {$failed} {
         ::QuickTable::Status $w "\u68C0\u67E5\u672A\u5B8C\u6210\u3002$why" 1

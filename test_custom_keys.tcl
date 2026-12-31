@@ -43,13 +43,15 @@ proc launch {{reject ""}} {
         set base [::OrCADQuickTools::Defaults]
         set replace ::ReferenceCopy::ToggleReplace
         set add ::ReferenceCopy::ToggleAdd
+        set fix ::PageReferenceFix::Run
         set nav ::NetNavigator::Run
         set r [lindex [row $base $replace] 0]
         set a [lindex [row $base $add] 0]
+        set f [lindex [row $base $fix] 0]
         set n [lindex [row $base $nav] 0]
         set locate ::QuickParts::Locate
         set findName [lindex [row $base $locate] 0]
-        set custom [list $r Ctrl+Shift+F12 $a "" $n Ctrl+F2]
+        set custom [list $r Ctrl+Shift+F12 $f "" $n Ctrl+F2]
         set pref $::QuickKeys::Preference
         check {[string first "[file normalize $::env(LOCALAPPDATA)]/" [file normalize $pref]] == 0} "Settings escaped test area"
     }
@@ -58,7 +60,9 @@ proc launch {{reject ""}} {
 proc runTests {} {
     launch
     app eval {
-        check {[array size keymap]==16 && $keymap(Ctrl+F) eq $locate && [::OrCADQuickTools::EffectiveActions] eq $base} "Unexpected clean start"
+        check {[array size keymap]==14 && $keymap(Ctrl+F) eq $locate &&
+               ![info exists keymap(Alt+Shift+A)] && ![info exists keymap(Alt+Shift+R)] &&
+               [::OrCADQuickTools::EffectiveActions] eq $base} "Unexpected clean start"
         check {[::QuickKeys::Normalize { ctrl + f } $findName] eq "Ctrl+F"} "Find cannot restore its shortcut"
         check {[catch {::QuickKeys::Normalize Ctrl+F}]} "Find key globally unreserved"
         check {[catch {::QuickKeys::Apply $base [list $findName "" $n Ctrl+F]}]} "Non-locator took over Find"
@@ -83,13 +87,13 @@ proc runTests {} {
                    [lrange $before 2 end] eq [lrange $after 2 end]} "Changed command metadata"
         }
         check {[lindex [row $adjusted $replace] 1] eq "Ctrl+Shift+F12" &&
-               [lindex [row $adjusted $add] 1] eq "" &&
+               [lindex [row $adjusted $fix] 1] eq "" &&
                [lindex [row $adjusted $nav] 1] eq "Ctrl+F2"} "Wrong override target"
-        set cleared [::QuickKeys::Apply $base [list $r "" $a ""]]
-        check {[lindex [row $cleared $replace] 1] eq "" && [lindex [row $cleared $add] 1] eq ""} "Multiple unbindings failed"
-        set swapped [::QuickKeys::Apply $base [list $r Alt+Shift+A $a Alt+Shift+R]]
-        check {[lindex [row $swapped $replace] 1] eq "Alt+Shift+A" &&
-               [lindex [row $swapped $add] 1] eq "Alt+Shift+R"} "Rejected valid two-way swap"
+        set cleared [::QuickKeys::Apply $base [list $f "" $n ""]]
+        check {[lindex [row $cleared $fix] 1] eq "" && [lindex [row $cleared $nav] 1] eq ""} "Multiple unbindings failed"
+        set swapped [::QuickKeys::Apply $base [list $f Alt+S $n Alt+R]]
+        check {[lindex [row $swapped $fix] 1] eq "Alt+S" &&
+               [lindex [row $swapped $nav] 1] eq "Alt+R"} "Rejected valid two-way swap"
         foreach bad [list [list $r Alt+R] [list $r Ctrl+F2 $a ctrl+f2] [list $r Ctrl+F2 $r Alt+9] \
                           [list unknown Ctrl+F2] [list $a] [list $r Alt+F4]] {
             check {[catch {::QuickKeys::Apply $base $bad}]} "Invalid override accepted: $bad"
@@ -124,57 +128,57 @@ proc runTests {} {
         check {[catch {::QuickKeys::Save $custom}]} "Write failure went unnoticed"
         set ::QuickKeys::Preference $pref
         source $entry
-        check {[::OrCADQuickTools::EffectiveActions] eq $base && [array size keymap]==16 &&
+        check {[::OrCADQuickTools::EffectiveActions] eq $base && [array size keymap]==14 &&
                ![info exists keymap(Ctrl+F2)]} "Save/reload rebound live session"
         puts "PASS: validation before write, failed save, deferred activation and reload"
     }
     launch
     app eval {
         set adjusted [::QuickKeys::Apply $base $custom]
-        check {[::OrCADQuickTools::EffectiveActions] eq $adjusted && [array size keymap]==15 &&
+        check {[::OrCADQuickTools::EffectiveActions] eq $adjusted && [array size keymap]==14 &&
                $keymap(Ctrl+Shift+F12) eq $replace && $keymap(Ctrl+F2) eq $nav &&
-               ![info exists registered($a)] && ![info exists keymap(Alt+Shift+A)] &&
-               ![info exists keymap(Alt+Shift+R)] && ![info exists keymap(Alt+S)]} "Restart did not replace bindings cleanly"
+               ![info exists registered($f)] && ![info exists keymap(Alt+R)] &&
+               ![info exists keymap(Alt+S)]} "Restart did not replace bindings cleanly"
         ::QuickToolsHelp::AddAccessoryMenus
-        set label [lindex [row $base $add] 2]
+        set label [lindex [row $base $fix] 2]
         set help [::QuickToolsHelp::ShortcutText]
-        check {[string first $label $help]>=0 && [string first $label $menus($add)]>=0 &&
+        check {[string first $label $help]>=0 && [string first $label $menus($fix)]>=0 &&
                [string first Ctrl+F2 $help]>=0 && [string first Ctrl+F2 $menus($nav)]>=0 &&
-               [string first Alt+Shift+A $help]<0} "Help or menus lost actions or displayed old shortcuts"
+               [string first Alt+R $help]<0} "Help or menus lost actions or displayed old shortcuts"
         foreach button [::QuickToolbar::Items] {set hint([lindex $button 0]) [lindex $button 1]}
         check {[string first Ctrl+Shift+F12 $hint(replace)]>=0 && [string first Ctrl+F2 $hint(navigate)]>=0 &&
-               [string first Alt+Shift+A $hint(accumulate)]<0} "Toolbar uses stale binding"
+               [string first Alt+R $hint(fix)]<0 && [string first Alt+Shift+A $hint(accumulate)]<0} "Toolbar uses stale binding"
         puts "PASS: restart binds only enabled shortcuts and preserves unbound menu, help and toolbar entries"
         ::QuickKeys::Save {}
         check {[::OrCADQuickTools::EffectiveActions] eq $adjusted} "Reset altered active session"
     }
     launch
     app eval {
-        check {[::OrCADQuickTools::EffectiveActions] eq $base && [array size keymap]==16} "Reset did not restore bindings"
+        check {[::OrCADQuickTools::EffectiveActions] eq $base && [array size keymap]==14} "Reset did not restore bindings"
         ::QuickPreferences::Write $pref {set ::injected 1}
     }
     launch
     app eval {
         check {![info exists ::injected] && [::OrCADQuickTools::EffectiveActions] eq $base &&
-               [array size keymap]==16} "Malformed preference prevented a safe startup"
+               [array size keymap]==14} "Malformed preference prevented a safe startup"
         puts "PASS: reset, corrupt preference fallback and no script evaluation"
         ::QuickKeys::Save {}
     }
-    launch Alt+Shift+R
+    launch Alt+R
     app eval {
         ::QuickToolsHelp::AddAccessoryMenus
         set items [::OrCADQuickTools::EffectiveActions]
-        check {[array size keymap]==15 && [info exists keymap(Alt+S)] && [info exists menus($replace)] &&
-               [info exists menus(::QuickKeys::Show)] && [lindex [row $items $replace] 1] eq "" &&
-               [string first Alt+Shift+R [::QuickToolsHelp::ShortcutText]]<0} "Host rejection broke other controls"
+        check {[array size keymap]==13 && [info exists keymap(Alt+S)] && [info exists menus($fix)] &&
+               [info exists menus(::QuickKeys::Show)] && [lindex [row $items $fix] 1] eq "" &&
+               [string first Alt+R [::QuickToolsHelp::ShortcutText]]<0} "Host rejection broke other controls"
         source $entry
-        check {[array size keymap]==15 && [array size ::OrCADQuickTools::RejectedKeys]==1} "Duplicate retry"
+        check {[array size keymap]==13 && [array size ::OrCADQuickTools::RejectedKeys]==1} "Duplicate retry"
         puts "PASS: host rejects one key, remaining bindings, menus and help survive"
     }
     launch Ctrl+F
     app eval {
         ::QuickToolsHelp::AddAccessoryMenus
-        check {[array size keymap]==15 && ![info exists keymap(Ctrl+F)] &&
+        check {[array size keymap]==13 && ![info exists keymap(Ctrl+F)] &&
             [info exists menus($locate)] && [string first Ctrl+F $menus($locate)]<0 &&
             [lindex [row [::OrCADQuickTools::EffectiveActions] $locate] 1] eq ""} "Find key rejection broke menus"
         ::QuickKeys::Save [list $findName Ctrl+F7]

@@ -273,9 +273,9 @@ proc ::QuickKeys::Guide {id fallback} {
         page       {return "\u6309\u4F4D\u7F6E\u91CD\u7F16\u672C\u9875\uFF0C\u8DF3\u8FC7\u5176\u4ED6\u9875\u5DF2\u5360\u7528\u7684\u4F4D\u53F7"}
         allpages   {return "\u6309\u73B0\u6709\u9875\u7801\u5206\u914D\u53F7\u6BB5\uFF0C\u4E0D\u4FEE\u6539\u9875\u7801"}
         numbers    {return "\u6309\u9875\u540D\u6392\u5E8F\uFF0C\u66F4\u65B0\u9875\u7801\u548C\u603B\u9875\u6570"}
-        accumulate {return "\u8DE8\u9875\u6846\u9009\u5E76\u5408\u5E76\u590D\u5236\u4F4D\u53F7\uFF0C\u518D\u6309\u4E00\u6B21\u9000\u51FA"}
+        accumulate {return "\u8DE8\u9875\u6846\u9009\u5E76\u5408\u5E76\u590D\u5236\u4F4D\u53F7\uFF0C\u518D\u6B21\u70B9\u51FB\u9000\u51FA"}
         fix        {return "\u9009\u4E2D\u65B0\u589E\u5668\u4EF6\uFF0C\u5C06\u4F4D\u53F7\u8C03\u6574\u5230\u672C\u9875\u53F7\u6BB5"}
-        replace    {return "\u53EA\u590D\u5236\u672C\u6B21\u6846\u9009\u7684\u4F4D\u53F7\uFF0C\u518D\u6309\u4E00\u6B21\u9000\u51FA"}
+        replace    {return "\u53EA\u590D\u5236\u672C\u6B21\u6846\u9009\u7684\u4F4D\u53F7\uFF0C\u518D\u6B21\u70B9\u51FB\u9000\u51FA"}
         locate     {return "\u8F93\u5165\u4F4D\u53F7\u6309 Enter \u67E5\u627E\uFF0CShift+Enter \u6362\u884C"}
         similar    {return "\u9009\u4E00\u4E2A\u5668\u4EF6\uFF0C\u6309\u53C2\u6570\u7EC4\u5408\u67E5\u627E\u540C\u7C7B\u5668\u4EF6"}
         refmap     {return "\u67E5\u770B\u672C\u6B21\u4F1A\u8BDD\u6700\u8FD1\u4E00\u6B21\u6210\u529F\u91CD\u6392\u7684\u660E\u7EC6\u548C\u6620\u5C04"}
@@ -392,6 +392,9 @@ proc ::QuickKeys::Options {p pad gap} {
         if {$id eq "debug"} {
             $card.switch configure -command [list ::QuickKeys::LogAction $cmd]
             grid [::QuickTable::Button $card.clear "\u6E05\u7406\u672C\u5DE5\u5177\u65E5\u5FD7" {::QuickKeys::LogAction ::QuickLog::Clear}] \
+                -row 0 -column 1 -rowspan 2 -padx $gap
+        } elseif {$id eq "preview"} {
+            grid [::QuickTable::Button $card.config "\u914D\u7F6E\u5C5E\u6027" ::PartPreview::OpenConfig] \
                 -row 0 -column 1 -rowspan 2 -padx $gap
         }
         grid $card.switch -row 0 -column 2 -rowspan 2 -padx $pad

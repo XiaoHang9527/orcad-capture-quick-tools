@@ -28,7 +28,7 @@ $sourceNames = $modules + $guideAssets + @(
     'OrCADQuickTools.tcl',
     'OrCADWheelZoom.cs', 'QuickDiagnostics.cs', 'QuickBomReader.cs', 'QuickUpdate.cs', 'OrCADWheelZoom.manifest',
     'test_quick_log.tcl', 'test_quick_diagnostics.cs',
-    'QuickBaselines.cs', 'QuickUpgrade.cs', 'QuickInstall.cs', 'UpgradeDialog.cs', 'sign_update.ps1',
+    'QuickBaselines.cs', 'QuickUpgrade.cs', 'QuickInstall.cs', 'UpgradeDialog.cs', 'sign_update.ps1', 'publish_release.ps1',
     'test_online_upgrade.ps1', 'test_online_upgrade.cs', 'test_quick_install.cs', 'test_upgrade_dialog.cs',
     'build_tcl_bundle.ps1', 'build_wheel_zoom.ps1', 'build_toolbar_icons.cjs', 'package_release.ps1',
     'test_page_auto_annotate.tcl', 'test_offpage_toggle.tcl', 'test_offpage_session.tcl', 'test_wheel_zoom.tcl', 'test_signals_navigation.tcl', 'test_net_navigator.tcl', 'test_part_preview.tcl', 'test_design_pin_net.tcl',

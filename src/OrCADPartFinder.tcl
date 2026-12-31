@@ -92,8 +92,10 @@ proc ::QuickParts::Parts {page} {
 }
 proc ::QuickParts::Fields {} {
     # The configured preview aliases also work with user-defined attributes.
+    # Use AllFields so hiding a preview row does not drop it from finder or BOM.
+    set sourceFields [expr {[llength [info commands ::PartPreview::AllFields]] ? [::PartPreview::AllFields] : [::PartPreview::Fields]}]
     set fields {}
-    foreach field [::PartPreview::Fields] {
+    foreach field $sourceFields {
         if {[lindex $field 2] ne "GetReference"} {lappend fields $field}
     }
     lappend fields [list "\u6765\u6E90\u5E93" {{Source Library} {Source Library Name}} GetSourceLibName]
@@ -682,10 +684,14 @@ proc ::QuickParts::Similar {args} {Launch similar}
 # Keep RegisterAction as fallback. The matching helper consumes a focused
 # drawing's Ctrl+F before Capture runs Find. Older helpers only observed it.
 namespace eval ::QuickFindKey {
-    foreach {name initial} {pipe {} lastNative {} pending {} serial 0} {
+    foreach {name initial} {pipe {} lastNative {} pending {} serial 0 relayToolbar 0} {
         if {![info exists $name]} {variable $name $initial}
     }
     unset name initial
+}
+proc ::QuickFindKey::ToolbarActive {} {
+    variable pipe; variable relayToolbar
+    return [expr {$pipe ne "" && $relayToolbar}]
 }
 proc ::QuickFindKey::Host {} {
     return [expr {![info exists ::env(ORCAD_BUNDLE_TEST_ENTRY)] &&
@@ -699,8 +705,9 @@ proc ::QuickFindKey::Configured {} {
     return 0
 }
 proc ::QuickFindKey::Close {} {
-    variable pipe; variable pending; variable serial
+    variable pipe; variable pending; variable serial; variable relayToolbar
     incr serial
+    set relayToolbar 0
     if {$pending ne ""} {after cancel $pending; set pending ""}
     if {$pipe eq ""} {return}
     set p $pipe; set pipe ""
@@ -709,20 +716,35 @@ proc ::QuickFindKey::Close {} {
     catch {close $p}
 }
 proc ::QuickFindKey::Start {{state ""}} {
-    variable pipe; variable serial
-    if {![Host] || ![Configured]} {return 0}
+    variable pipe; variable serial; variable relayToolbar
+    if {![Host]} {return 0}
+    set wantFind [Configured]
+    set wantToolbar [expr {[llength [info commands ::QuickPalette::RelayDesired]] && [::QuickPalette::RelayDesired]}]
+    if {!$wantFind && !$wantToolbar} {Close; return 0}
     Close
     set exe [file join $::OrCADWheel::Directory OrCADWheelZoom.exe]
-    set cmd [list | $exe --find-only [pid]]
-    if {$state ne ""} {set cmd [list | $exe --run [pid] $state --find]}
+    if {$state ne ""} {
+        set cmd [list | $exe --run [pid] $state]
+        if {$wantFind} {lappend cmd --find}
+        if {$wantToolbar} {lappend cmd --toolbar}
+    } elseif {$wantFind} {
+        set cmd [list | $exe --find-only [pid]]
+        if {$wantToolbar} {lappend cmd --toolbar}
+    } else {
+        set cmd [list | $exe --watch-toolbar [pid]]
+    }
     if {[catch {
         set pipe [open $cmd r+]
         fconfigure $pipe -blocking 0 -translation auto -encoding ascii -buffering line
         fileevent $pipe readable [list ::QuickFindKey::Read $pipe $serial]
+        set relayToolbar $wantToolbar
     } why]} {
         Close
         catch {::QuickToolbar::Trace "Find unavailable: $why" {WARN find unavailable}}
         return 0
+    }
+    if {$wantToolbar && [llength [info commands ::QuickPalette::StopWatch]]} {
+        ::QuickPalette::StopWatch
     }
     return 1
 }
@@ -735,6 +757,12 @@ proc ::QuickFindKey::Read {p generation} {
     } elseif {$n >= 0} {
         if {$line eq "find-priority-ready"} {
             catch {::QuickToolbar::Trace "Find priority ready"}
+        } elseif {$line eq "toolbar-watch-ready"} {
+            catch {::QuickToolbar::Trace "toolbar watch ready"}
+        } elseif {[regexp {^area (-?[0-9]+) (-?[0-9]+) (-?[0-9]+) (-?[0-9]+)$} $line _ l t r b]} {
+            if {[llength [info commands ::QuickPalette::Relocate]]} {
+                catch {::QuickPalette::Relocate [list $l $t $r $b]}
+            }
         } elseif {$line eq "find-unavailable"} {
             catch {::QuickToolbar::Trace "Find priority unavailable, native handling retained" {WARN find priority unavailable}}
         } elseif {[regexp {^find-owned ([1-9][0-9]{9})$} $line _ seconds]} {

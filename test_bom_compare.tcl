@@ -122,6 +122,33 @@ proc same {now then} {
     return 1
 }
 foreach name {refs values fp makers} prev $before {check {[same [array get $name] $prev]} "Changed design data"}
+
+# Optional case-insensitive and resistor/capacitor equivalence rules.
+check {[::QuickBom::ParseRC 10k] eq [::QuickBom::ParseRC 10K] && [::QuickBom::ParseRC 10k] eq [::QuickBom::ParseRC "10k\u03A9"]} "Resistor k unit"
+check {[::QuickBom::ParseRC 4.7k] eq [::QuickBom::ParseRC 4K7] && [::QuickBom::ParseRC 4K7] eq [::QuickBom::ParseRC 4700R]} "Resistor RKM"
+check {[::QuickBom::ParseRC 0R] eq [::QuickBom::ParseRC 0Ohm] && [::QuickBom::ParseRC 10mR] eq [::QuickBom::ParseRC 0.01R]} "Resistor zero and milli"
+check {[::QuickBom::ParseRC 0.1uF] eq [::QuickBom::ParseRC 100nF] && [::QuickBom::ParseRC 100nF] eq [::QuickBom::ParseRC 100000pF]} "Capacitor scale"
+check {[::QuickBom::ParseRC 4u7] eq [::QuickBom::ParseRC "4.7\u00B5F"]} "Capacitor RKM and micro"
+check {[::QuickBom::ParseRC 10mR] ne [::QuickBom::ParseRC 10M] && [::QuickBom::ParseRC 10mF] ne [::QuickBom::ParseRC 10M]} "Milli vs mega distinct"
+check {[::QuickBom::ParseRC "100nF 50V"] eq "" && [::QuickBom::ParseRC 100] eq "" && [::QuickBom::ParseRC 0402] eq ""} "Voltage or bare numbers rejected"
+set ::QuickBom::ignoreCase 0; set ::QuickBom::rcEquiv 0
+check {[::QuickBom::EqualValues value 1m 1M] eq "" && [::QuickBom::EqualValues value 0.1uF 100nF] eq ""} "Strict default unchanged"
+set ::QuickBom::ignoreCase 1
+check {[::QuickBom::EqualValues value 10k 10K] eq "nocase" && [::QuickBom::EqualValues footprint sot-23 SOT-23] eq "nocase"} "Ignore case option"
+set ::QuickBom::ignoreCase 0; set ::QuickBom::rcEquiv 1
+check {[::QuickBom::EqualValues value 0.1uF 100nF] eq "rc" && [::QuickBom::EqualValues footprint 0.1uF 100nF] eq ""} "RC equivalence applies to value only"
+check {[winfo exists $w.top.actions.nocase] && [winfo exists $w.top.actions.rcequiv]} "Rule checkbuttons visible"
+set testClipboard "\u4F4D\u53F7\tValue\t\u5C01\u88C5\nR01\t1000k\t0402"
+set values(c) 1M
+after 140 confirmMapping
+$w.top.actions.paste invoke
+check {[llength [Hits $::QuickBom::records "\u4E00\u81F4" R01 Value]]==1} "RC equivalence matched 1000k and 1M"
+set ::QuickBom::rcEquiv 0
+::QuickBom::Reapply
+check {[llength [Hits $::QuickBom::records "\u5DEE\u5F02" R01 Value]]==1} "Reapply restores strict comparison"
+set values(c) 1m
+puts "PASS: optional ignore-case and RC unit equivalence rules"
+
 closesafe $w
 check {![llength [trace vinfo ::QuickBom::query]] && $::QuickBom::path eq "" && $::QuickBom::records eq ""} "Leaked BOM state"
 file delete -force -- $temp

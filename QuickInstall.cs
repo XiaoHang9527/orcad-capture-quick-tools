@@ -335,8 +335,9 @@ internal static class QuickInstall
             Profile + " " + (target.Json == null ? "-" : Hash(target.Json)) + "\r\n"));
     }
     internal static string Install(string[] directories, byte[] newTcl, byte[] newExe, string version,
-                                   string backupRoot, Func<bool> stillSafe)
+                                   string backupRoot, Func<bool> stillSafe, Action<int, string> report = null)
     {
+        Action<int, string> notify = delegate(int pct, string msg) { if (report != null) report(pct, msg); };
         var targets = new List<Target>();
         var changes = new List<Change>();
         string backup = null;
@@ -347,6 +348,7 @@ internal static class QuickInstall
                 Require(acquired, "已有升级任务正在执行。");
                 Require(directories != null && directories.Length >= 1 && directories.Length <= 2 && stillSafe != null,
                     "请选择一个或两个 Capture 安装目录。");
+                notify(10, "正在核对目标安装与个性化配置…");
                 string next = Utf8.GetString(newTcl);
                 Require(newTcl.Length <= MaxRuntime && newExe.Length > 0 && newExe.Length <= MaxRuntime &&
                     ScriptVersion(next) == version && !next.Contains(Banner), "升级包版本或脚本格式不正确。");
@@ -361,20 +363,25 @@ internal static class QuickInstall
                     changes.Add(new Change(target.Dir, Exe, target.OldExe, newExe));
                 }
                 VerifyAll(targets, changes, stillSafe);
+                notify(25, "正在备份原有插件文件…");
                 string folder = Path.Combine(root, DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)
                     + "-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(folder);
                 backup = folder;
                 for (int i = 0; i < targets.Count; i++)
                     Backup(Path.Combine(folder, (i + 1).ToString(), "capAutoLoad"), targets[i], newExe, version);
+                notify(55, "正在写入新版本临时文件…");
                 foreach (var change in changes) change.Stage();
+                notify(80, "正在原子替换插件文件…");
                 foreach (var change in changes) {
                     VerifyAll(targets, changes, stillSafe);
                     change.Apply();
                 }
+                notify(95, "正在进行完整性回读校验…");
                 VerifyAll(targets, changes, stillSafe);
                 WriteNew(Path.Combine(folder, "completed.txt"), Utf8.GetBytes("v" + version + "\r\n"));
                 committed = true;
+                notify(100, "升级完成。");
                 return folder;
             } catch (Exception ex) {
                 bool incomplete = false;

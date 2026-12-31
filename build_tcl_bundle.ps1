@@ -3,7 +3,7 @@
 param([switch]$Check, [switch]$ListModules, [switch]$PrintVersion, [switch]$PrintToolsVersion)
 $ErrorActionPreference = 'Stop'
 $releaseVersion = '2026.12.31'
-$quickToolsVersion = '0.44.0'
+$quickToolsVersion = '0.44.1'
 if ($PrintToolsVersion) { $quickToolsVersion; return }
 if ($PrintVersion) { $releaseVersion; return }
 $modules = @(

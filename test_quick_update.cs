@@ -114,6 +114,9 @@ internal static class QuickUpdateTests
         map[Git+"README.md"] = Bytes(readme);
         map[Git+Name+".sha256"] = Bytes(Hash + "  different.zip\n");
         Eq(Reply(Check, map), "ERROR MANIFEST", "misnamed checksum");
+        Eq(QuickUpdate.RequestBudgetMs(256).ToString(), "8000", "manifest budget");
+        Eq(QuickUpdate.RequestBudgetMs(65536).ToString(), "8000", "readme budget");
+        Eq(QuickUpdate.RequestBudgetMs(QuickUpdate.MaxZip).ToString(), "30000", "zip download budget");
         Eq(Directory.Exists(Folder).ToString(), "False", "checks do not create files");
     }
     static void Redirects() {

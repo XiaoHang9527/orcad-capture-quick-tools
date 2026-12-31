@@ -50,12 +50,14 @@ after 10 {set ::tick 1}
 $u.check invoke
 ::QuickUpdate::Start download
 check {$::QuickUpdate::Phase eq "checking" && [$u.check cget -state] eq "disabled"} "Not asynchronous"
+update
+check {[winfo ismapped $u.progress] && $::QuickUpdate::ProgressTimer ne ""} "Missing check progress bar"
 ::QuickKeys::Tab options
 waitForReply
-check {$tick && $calls eq {{--quick-check 0.9.0}} && $::QuickUpdate::Phase eq "available" && $::QuickKeys::Page eq "options"} "Duplicate request or wrong version comparison"
+check {$tick && $calls eq {{--quick-check 0.9.0}} && $::QuickUpdate::Phase eq "available" && $::QuickKeys::Page eq "options" && $::QuickUpdate::ProgressTimer eq ""} "Duplicate request or wrong version comparison"
 ::QuickKeys::Tab about
 update
-check {[winfo ismapped $u.download] && ![winfo ismapped $u.folder]} "Missing download button"
+check {[winfo ismapped $u.download] && ![winfo ismapped $u.folder] && ![winfo ismapped $u.progress]} "Missing download button"
 puts "PASS: manual check, nonblocking split reply, no duplicate or automatic request, numeric versions"
 set path [::QuickUpdate::ZipPath]
 check {[file tail $path] eq "OrCADQuickTools-v0.10.0-2026.12.29-runtime.zip" && [string first $dir $path]==0} "Unexpected download path"
@@ -63,9 +65,11 @@ file mkdir [file dirname $path]
 close [open $path w]
 set mock "SAVED $meta"
 $u.download invoke
+update
+check {[winfo ismapped $u.progress] && $::QuickUpdate::ProgressTimer ne ""} "Missing download progress bar"
 ::QuickKeys::Close
 waitForReply
-check {![winfo exists $w] && [lindex $calls end] eq "--quick-download 0.9.0 $meta" && $::QuickUpdate::Phase eq "saved"} "Closed dialog resurrected or metadata changed"
+check {![winfo exists $w] && [lindex $calls end] eq "--quick-download 0.9.0 $meta" && $::QuickUpdate::Phase eq "saved" && $::QuickUpdate::ProgressTimer eq ""} "Closed dialog resurrected or metadata changed"
 ::QuickKeys::Open about
 update
 check {[winfo ismapped $u.folder] && ![winfo ismapped $u.download] && [llength $calls]==2} "Lost verified result"
@@ -111,13 +115,19 @@ $u.upgrade invoke
 $u.check invoke
 check {$::QuickUpdate::Phase eq "preparing" && [$u.check cget -state] eq "disabled" &&
        [lindex $calls end] eq "--quick-upgrade 0.9.0 $meta [pid]" && [llength $calls]==3} "Upgrade was not pinned or was requested twice"
+update
+check {[winfo ismapped $u.progress] && $::QuickUpdate::ProgressTimer ne "" &&
+       [string first "\u624B\u52A8" [$u.status cget -text]]>=0 &&
+       [string first "\u5173\u95ED" [$u.status cget -text]]>=0} "Missing preparing progress or manual close hint"
 ::QuickKeys::Close
 waitForReply
-check {![winfo exists $w] && $::QuickUpdate::Phase eq "queued"} "Closed window restored by upgrade"
+check {![winfo exists $w] && $::QuickUpdate::Phase eq "queued" && $::QuickUpdate::ProgressTimer eq ""} "Closed window restored by upgrade"
 ::QuickKeys::Open about
 update
-check {![winfo ismapped $u.upgrade] && ![winfo ismapped $u.notes] && [$u.check cget -state] eq "normal" &&
-       [string first "\u5C1A\u672A\u5B89\u88C5" [$u.status cget -text]]>=0} "Queued installer reported completed or disabled retry"
+check {![winfo ismapped $u.upgrade] && ![winfo ismapped $u.notes] && ![winfo ismapped $u.progress] && [$u.check cget -state] eq "normal" &&
+       [string first "\u5C1A\u672A\u5B89\u88C5" [$u.status cget -text]]>=0 &&
+       [string first "\u624B\u52A8" [$u.status cget -text]]>=0 &&
+       [string first "\u5173\u95ED" [$u.status cget -text]]>=0} "Queued installer reported completed, missing close hint, or disabled retry"
 set mock "OK $meta"
 $u.check invoke
 waitForReply

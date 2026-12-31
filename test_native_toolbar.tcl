@@ -34,7 +34,7 @@ foreach version {16.6 17.4} {
     check {[file tail [file dirname [::QuickPreferences::Path toolbar.enabled]]] eq $version} "Relative path lost Capture version"
 }
 set ::OrCADQuickTools::ScriptDirectory $previous
-check {$loads==0 && [llength $shortcuts]==16 && [lindex $shortcuts end] eq "Ctrl+F"} "Load before startup or missing actions"
+check {$loads==0 && [llength $shortcuts]==14 && [lindex $shortcuts end] eq "Ctrl+F"} "Load before startup or missing actions"
 update idletasks
 check {$loads==1 && $::QuickToolbar::State eq "loaded"} "Native toolbar load failed"
 set count 17
@@ -58,7 +58,7 @@ foreach button [lrange $records 1 end] {
     if {$mode} {check {[info exists commands([lindex $button 22])]} "Missing check callback"}
     check {[string first "Alt+Shift+S" [lindex $button 18]]<0} "Native Signals cannot run from toolbar"
 }
-check {[string first "Alt+Shift+R" [lindex $::QuickToolbar::Button(replace) 1]]>=0} "Tooltip lost binding"
+check {[string first "Alt+R" [lindex $::QuickToolbar::Button(fix) 1]]>=0 && [string first "Alt+Shift+R" [lindex $::QuickToolbar::Button(replace) 1]]<0} "Tooltip binding mismatch"
 source $entry
 update idletasks
 check {$loads==1 && [llength $records]==$count+1} "Reload duplicated the toolbar"
@@ -119,6 +119,6 @@ check {$::QuickToolbar::State eq "waiting" && $::QuickToolbar::Pending ne ""} "N
 after cancel $::QuickToolbar::Pending
 ::QuickToolbar::ShowPalette 3
 check {$::QuickToolbar::Pending eq ""} "Tk retry not bounded"
-check {$bad==1 && $::QuickToolbar::State eq "failed" && $loads==2 && [llength $shortcuts]==16} "Partial insertion not isolated"
+check {$bad==1 && $::QuickToolbar::State eq "failed" && $loads==2 && [llength $shortcuts]==14} "Partial insertion not isolated"
 file delete -force -- $cache
 puts "PASS: insertion failure leaves keyboard actions alone and never duplicates partial records"

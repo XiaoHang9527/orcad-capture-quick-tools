@@ -194,8 +194,9 @@ internal static class QuickUpgrade
             return name.ToString();
         } finally { CloseHandle(handle); }
     }
-    internal static bool Closed(Target[] targets, int[] selected)
+    internal static string[] Blocking(Target[] targets, int[] selected)
     {
+        var names = new List<string>();
         try {
             foreach (string name in new[] { "Capture", "OrCADWheelZoom" }) {
                 Process[] list = Process.GetProcessesByName(name);
@@ -203,16 +204,30 @@ internal static class QuickUpgrade
                     foreach (Process process in list) {
                         string image;
                         try { image = Image(process.Id); }
-                        catch { if (process.HasExited) continue; return false; }
+                        catch {
+                            if (process.HasExited) continue;
+                            string unknown = "未确认退出的 Capture / 辅助进程";
+                            if (!names.Contains(unknown)) names.Add(unknown);
+                            continue;
+                        }
                         foreach (int index in selected) {
                             Target t = targets[index];
-                            if (Same(image, t.Host) || Same(image, Path.Combine(t.DirectoryName, Exe))) return false;
+                            string label = null;
+                            if (Same(image, t.Host)) label = "Capture " + t.Series;
+                            else if (Same(image, Path.Combine(t.DirectoryName, Exe))) label = "OrCADWheelZoom.exe (Capture " + t.Series + ")";
+                            if (label != null && !names.Contains(label)) names.Add(label);
                         }
                     }
                 } finally { foreach (var process in list) process.Dispose(); }
             }
-            return true;
-        } catch { return false; }
+        } catch {
+            if (names.Count == 0) names.Add("未确认退出的 Capture / 辅助进程");
+        }
+        return names.ToArray();
+    }
+    internal static bool Closed(Target[] targets, int[] selected)
+    {
+        return Blocking(targets, selected).Length == 0;
     }
 
     // The installed process reports QUEUED only after the new window is shown.
@@ -231,6 +246,7 @@ internal static class QuickUpgrade
                 area = (hwnd == IntPtr.Zero ? Screen.FromPoint(Cursor.Position) : Screen.FromHandle(hwnd)).WorkingArea;
             }
             Func<int[], bool> closed = delegate(int[] choices) { return Closed(targets, choices); };
+            Func<int[], string[]> describeRunning = delegate(int[] choices) { return Blocking(targets, choices); };
             Func<int[], string> install = delegate(int[] choices) {
                 foreach (int index in choices) {
                     Target t = targets[index];
@@ -240,6 +256,16 @@ internal static class QuickUpgrade
                 return QuickInstall.Install(Array.ConvertAll(choices, i => targets[i].DirectoryName),
                     payload[0], payload[1], release.Version.ToString(), Path.Combine(Root, "backups"),
                     delegate { return closed(choices); });
+            };
+            Func<int[], Action<int, string>, string> installWithProgress = delegate(int[] choices, Action<int, string> report) {
+                foreach (int index in choices) {
+                    Target t = targets[index];
+                    if (!String.IsNullOrEmpty(t.Problem) || Snapshot(t.DirectoryName) != t.Stamp)
+                        throw new InvalidDataException("安装文件或个性化方案已变动，请重新检查更新。");
+                }
+                return QuickInstall.Install(Array.ConvertAll(choices, i => targets[i].DirectoryName),
+                    payload[0], payload[1], release.Version.ToString(), Path.Combine(Root, "backups"),
+                    delegate { return closed(choices); }, report);
             };
             Action restart = delegate {
                 var start = new ProcessStartInfo(active.Host) {
@@ -252,7 +278,7 @@ internal static class QuickUpgrade
             UpgradeDialog.Run(current, release.Version.ToString(), release.Date, Array.ConvertAll(targets, t => t.Label),
                 Array.ConvertAll(targets, t => t.Problem), area, closed, install, restart, delegate {
                     shown.Set();
-                });
+                }, describeRunning, installWithProgress);
         }
     }
 
