@@ -255,8 +255,9 @@ proc ::NetNavigator::OwnerResult {channel w id {ownerVariable ::NetNavigator::ow
     set failed [catch {close $channel} message]
     if {![winfo exists $w] || [winfo id $w] ne $id} {return}
     set owned [expr {!$failed}]
-    if {$kind eq "finder"} {
-        catch {::QuickToolbar::Trace "Find owner verified=$owned by helper"}
+    if {$kind ne "navigator"} {
+        set label [expr {$kind eq "finder" ? "Find" : "NetReview"}]
+        catch {::QuickToolbar::Trace "$label owner verified=$owned by helper"}
     } elseif {$failed} {
         puts "\u7F51\u7EDC\u5BFC\u822A\u672A\u80FD\u786E\u8BA4\u7A97\u53E3\u5DF2\u5173\u8054\u5230 Capture\u3002$message"
     }
@@ -266,8 +267,12 @@ proc ::NetNavigator::Attach {w {ownerVariable ::NetNavigator::owned} {kind navig
     upvar #0 $ownerVariable owned
     set owned 0
     if {![AdoptionEnabled]} {return}
-    set command --own-navigator
-    if {$kind eq "finder"} {set command --own-finder}
+    switch -- $kind {
+        navigator {set command --own-navigator}
+        finder {set command --own-finder; set label Find}
+        netreview {set command --own-net-review; set label NetReview}
+        default {error "Unknown Capture popup type"}
+    }
     if {[llength [info commands ::SetAppWindowAsParent]] && [llength [info commands ::GetParent]]} {
         if {[catch {
             set frame [::GetParent [winfo id $w]]
@@ -275,10 +280,10 @@ proc ::NetNavigator::Attach {w {ownerVariable ::NetNavigator::owned} {kind navig
             ::SetAppWindowAsParent $frame
             set owner [::GetParent $frame]
             set owned [expr {$owner ne "" && $owner != 0}]
-        } message] && $kind ne "finder"} {puts "\u7F51\u7EDC\u5BFC\u822A\u65E0\u6CD5\u901A\u8FC7 Capture \u5173\u8054\u7A97\u53E3\uFF0C\u5C06\u5C1D\u8BD5\u4F7F\u7528\u8F85\u52A9\u7A0B\u5E8F\u3002$message"}
+        } message] && $kind eq "navigator"} {puts "\u7F51\u7EDC\u5BFC\u822A\u65E0\u6CD5\u901A\u8FC7 Capture \u5173\u8054\u7A97\u53E3\uFF0C\u5C06\u5C1D\u8BD5\u4F7F\u7528\u8F85\u52A9\u7A0B\u5E8F\u3002$message"}
     }
     if {$owned} {
-        if {$kind eq "finder"} {catch {::QuickToolbar::Trace "Find owner verified=1 by Capture"}}
+        if {$kind ne "navigator"} {catch {::QuickToolbar::Trace "$label owner verified=1 by Capture"}}
         return
     }
     # Let the UI pump messages while Windows establishes the owner relationship.
@@ -289,8 +294,8 @@ proc ::NetNavigator::Attach {w {ownerVariable ::NetNavigator::owned} {kind navig
         fconfigure $channel -blocking 0
         fileevent $channel readable [list ::NetNavigator::OwnerResult $channel $w $id $ownerVariable $kind]
     } message]} {
-        if {$kind eq "finder"} {
-            catch {::QuickToolbar::Trace "Find owner helper unavailable"}
+        if {$kind ne "navigator"} {
+            catch {::QuickToolbar::Trace "$label owner helper unavailable"}
             return
         }
         puts "\u7F51\u7EDC\u5BFC\u822A\u65E0\u6CD5\u5C06\u7A97\u53E3\u5173\u8054\u5230 Capture\u3002$message"

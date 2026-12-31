@@ -11,22 +11,14 @@ namespace eval ::OrCADWheel {
     }
     unset name initial
     if {![info exists StateFile]} {variable StateFile ""}
-    variable LogFile [::OrCADQuickTools::TempPath OrCADWheelZoom-[pid].log]
-    variable ControllerLogFile [::OrCADQuickTools::TempPath OrCADWheelZoom-[pid]-controller.log]
+    variable LogFile [::OrCADQuickTools::TempPath OrCADWheelZoom.log]
+    variable ControllerLogFile [::OrCADQuickTools::TempPath OrCADWheelZoom-controller.log]
     variable Preference [::OrCADQuickTools::PreferencePath wheel-zoom.enabled]
 }
 
-proc ::OrCADWheel::Log {message} {
+proc ::OrCADWheel::Log {message {safe ""}} {
     variable ControllerLogFile
-    set f ""
-    catch {
-        set f [open $ControllerLogFile a]
-        fconfigure $f -encoding utf-8
-        puts $f "[clock format [clock seconds] -format {%Y-%m-%dT%H:%M:%S}] $message"
-        close $f
-        set f ""
-    }
-    if {$f ne ""} {catch {close $f}}
+    catch {::QuickLog::Write $ControllerLogFile $message $safe}
 }
 
 # Enabled is the user's intent. Transient runtime faults must not silently turn
@@ -41,16 +33,16 @@ proc ::OrCADWheel::Recover {reason} {
     if {$now - $RecoveryWindow >= 60} {set RecoveryWindow $now; set Recoveries 0}
     if {$Recoveries >= 3} {
         set NextRecovery [expr {$RecoveryWindow + 60}]
-        Log "\u5DF2\u8FBE\u5230\u6BCF\u5206\u949F\u91CD\u8BD5\u4E0A\u9650\uFF0C\u4E0B\u6B21\u6062\u590D\u65F6\u95F4\u6233\u4E3A $NextRecovery\u3002\u539F\u56E0\uFF1A$reason"
+        Log "\u5DF2\u8FBE\u5230\u6BCF\u5206\u949F\u91CD\u8BD5\u4E0A\u9650\uFF0C\u4E0B\u6B21\u6062\u590D\u65F6\u95F4\u6233\u4E3A $NextRecovery\u3002\u539F\u56E0\uFF1A$reason" {WARN wheel recovery limit reached}
         return
     }
     incr Recoveries
     set NextRecovery [expr {$now + 10}]
     set Running 0; set Recovering 1; set HealthFailures 0
-    Log "\u7B2C $Recoveries \u6B21\u5C1D\u8BD5\u6062\u590D\u9F20\u6807\u5BFC\u822A\u3002\u539F\u56E0\uFF1A$reason"
+    Log "\u7B2C $Recoveries \u6B21\u5C1D\u8BD5\u6062\u590D\u9F20\u6807\u5BFC\u822A\u3002\u539F\u56E0\uFF1A$reason" {WARN wheel recovery requested}
     if {[catch {RequestStop} err]} {
         set Recovering 0
-        Log "\u65E0\u6CD5\u8BF7\u6C42\u505C\u6B62\u8F85\u52A9\u7A0B\u5E8F\uFF0C\u5C06\u7EE7\u7EED\u91CD\u8BD5\u3002$err"
+        Log "\u65E0\u6CD5\u8BF7\u6C42\u505C\u6B62\u8F85\u52A9\u7A0B\u5E8F\uFF0C\u5C06\u7EE7\u7EED\u91CD\u8BD5\u3002$err" {ERROR wheel stop request failed}
     }
 }
 
@@ -84,7 +76,7 @@ proc ::OrCADWheel::StopFinished {failed message} {
     set StopChannel ""
     if {$failed} {
         set Recovering 0
-        Log "\u672A\u80FD\u786E\u8BA4\u9F20\u6807\u5BFC\u822A\u8F85\u52A9\u7A0B\u5E8F\u5DF2\u9000\u51FA\u3002$message"
+        Log "\u672A\u80FD\u786E\u8BA4\u9F20\u6807\u5BFC\u822A\u8F85\u52A9\u7A0B\u5E8F\u5DF2\u9000\u51FA\u3002$message" {ERROR wheel stop not confirmed}
         catch {puts "\u672A\u80FD\u786E\u8BA4\u9F20\u6807\u5BFC\u822A\u8F85\u52A9\u7A0B\u5E8F\u5DF2\u9000\u51FA\u3002$message"}
         if {!$Enabled || $StartNotify} {
             catch {::QuickDialogs::Native tk_messageBox -type ok -icon warning -title "\u9F20\u6807\u5BFC\u822A" \
@@ -100,7 +92,7 @@ proc ::OrCADWheel::StopFinished {failed message} {
         if {[catch {StartHelper $StartNotify} message]} {
             if {$Recovering} {
                 set Recovering 0
-                Log "\u65E0\u6CD5\u91CD\u65B0\u542F\u52A8\u9F20\u6807\u5BFC\u822A\u8F85\u52A9\u7A0B\u5E8F\u3002$message"
+                Log "\u65E0\u6CD5\u91CD\u65B0\u542F\u52A8\u9F20\u6807\u5BFC\u822A\u8F85\u52A9\u7A0B\u5E8F\u3002$message" {ERROR wheel restart failed}
             } else {Fail $message $StartNotify}
         }
     } else {
@@ -128,9 +120,9 @@ proc ::OrCADWheel::Remember {value} {
 
 proc ::OrCADWheel::Fail {message notify} {
     variable LogFile; variable ControllerLogFile
-    Log "\u9F20\u6807\u5BFC\u822A\u542F\u52A8\u5931\u8D25\u3002$message"
+    Log "\u9F20\u6807\u5BFC\u822A\u542F\u52A8\u5931\u8D25\u3002$message" {ERROR wheel startup failed}
     catch {::OrCADWheel::Disable}
-    puts "\u9F20\u6807\u5BFC\u822A\u672A\u542F\u52A8\u3002$message\n\u65E5\u5FD7\uFF1A$LogFile"
+    puts "\u9F20\u6807\u5BFC\u822A\u672A\u542F\u52A8\u3002$message\n\u65E5\u5FD7\uFF1A$ControllerLogFile"
     if {$notify} {
         catch {::QuickDialogs::Native tk_messageBox -icon error -type ok -title "\u9F20\u6807\u5BFC\u822A" \
             -message "\u9F20\u6807\u5BFC\u822A\u542F\u52A8\u5931\u8D25\u3002\n$message\n\n\u8BCA\u65AD\u65E5\u5FD7\uFF1A\n$ControllerLogFile\n$LogFile"}
@@ -158,7 +150,7 @@ proc ::OrCADWheel::CheckStarted {attempt notify} {
         set Running 1
         puts "\u9F20\u6807\u5BFC\u822A\u5DF2\u5F00\u542F\u3002\u6EDA\u8F6E\u7F29\u653E\uFF0C\u6309\u4F4F\u53F3\u952E\u62D6\u52A8\u753B\u5E03\u3002"
         if {$notify} {
-            if {[catch {Remember 1} message]} {Log "\u65E0\u6CD5\u4FDD\u5B58\u9F20\u6807\u5BFC\u822A\u8BBE\u7F6E\u3002$message"}
+            if {[catch {Remember 1} message]} {Log "\u65E0\u6CD5\u4FDD\u5B58\u9F20\u6807\u5BFC\u822A\u8BBE\u7F6E\u3002$message" {WARN wheel preference write failed}}
         }
         set ::OrCADWheel::StartNotify 0
         return
@@ -168,7 +160,7 @@ proc ::OrCADWheel::CheckStarted {attempt notify} {
         if {$status == "stopped"} {set status "\u8F85\u52A9\u7A0B\u5E8F\u5DF2\u505C\u6B62\uFF08stopped\uFF09\u3002"}
         if {$Recovering} {
             set Recovering 0; set Running 0
-            Log "\u6062\u590D\u9F20\u6807\u5BFC\u822A\u5931\u8D25\uFF0C\u7A0D\u540E\u91CD\u8BD5\u3002$status"
+            Log "\u6062\u590D\u9F20\u6807\u5BFC\u822A\u5931\u8D25\uFF0C\u7A0D\u540E\u91CD\u8BD5\u3002$status" {ERROR wheel recovery failed}
             return
         }
         ::OrCADWheel::Fail $status $notify
@@ -202,7 +194,7 @@ proc ::OrCADWheel::Heartbeat {} {
     } err]} {
         incr WriteFailures
         if {$WriteFailures == 1 || $WriteFailures % 25 == 0} {
-            Log "\u5199\u5165\u9F20\u6807\u5BFC\u822A\u72B6\u6001\u5931\u8D25 $WriteFailures \u6B21\uFF0C\u5C06\u7EE7\u7EED\u91CD\u8BD5\u3002$err"
+            Log "\u5199\u5165\u9F20\u6807\u5BFC\u822A\u72B6\u6001\u5931\u8D25 $WriteFailures \u6B21\uFF0C\u5C06\u7EE7\u7EED\u91CD\u8BD5\u3002$err" {WARN wheel state write failed}
         }
         set Timer [after 400 ::OrCADWheel::Heartbeat]
         return
@@ -216,7 +208,7 @@ proc ::OrCADWheel::Heartbeat {} {
         if {$status == "stopped" || [string match "error:*" $status]} {error "\u8F85\u52A9\u7A0B\u5E8F\u672A\u8FD0\u884C\u3002\u72B6\u6001\uFF1A$status"}
     } err]} {
         incr HealthFailures
-        if {$HealthFailures == 1} {Log "\u8F85\u52A9\u7A0B\u5E8F\u72B6\u6001\u5F02\u5E38\uFF0C\u6B63\u5728\u590D\u67E5\u3002$err"}
+        if {$HealthFailures == 1} {Log "\u8F85\u52A9\u7A0B\u5E8F\u72B6\u6001\u5F02\u5E38\uFF0C\u6B63\u5728\u590D\u67E5\u3002$err" {WARN wheel health check failed}}
         if {$HealthFailures >= 3} {::OrCADWheel::Recover $err}
     } else {
         set HealthFailures 0
@@ -292,6 +284,7 @@ proc ::OrCADWheel::Toggle {} {
             if {$failed} {error $preferenceError}
         } else {::OrCADWheel::Enable 1}
     } err]} {
+        Log $err {ERROR wheel toggle failed}
         ::QuickDialogs::Native tk_messageBox -icon error -type ok -title "\u9F20\u6807\u5BFC\u822A" -message "\u5207\u6362\u9F20\u6807\u5BFC\u822A\u65F6\u53D1\u751F\u9519\u8BEF\u3002\n$err"
         return
     }

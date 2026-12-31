@@ -19,6 +19,7 @@
 - `test_reference_copy.tcl` 使用模拟选区和剪贴板检查覆盖、跨页累加、重复事件、切换设计、剪贴板错误及单击预览共存。请在独立 tclsh 中运行。
 - `test_design_pin_net.tcl`：全设计页面/器件/引脚、未连接状态、自然排序和读取失败保护。
 - `test_wheel_zoom.tcl`：鼠标组件启动、回执、心跳、偏好与关闭，成功开关不弹说明，启动失败仍提示。
+- `test_quick_log.tcl` 在独立临时目录调用配套 EXE，检查脱敏、调试开关持久化、按字节限额、后台清理和手动清理。请先构建配套的两个运行文件。`test_wheel_zoom_native.ps1` 同时运行 `test_quick_diagnostics.cs`，覆盖双架构的旧日志预算、占用保护及过期处理。
 - `test_signals_navigation.tcl` 检查 Alt+Shift+S 调用原生 Signals 时的选线条件、中文错误提示和辅助程序回执。
 - `test_net_navigator.tcl` 检查网络归属、自然排序、筛选、跨页定位和过期结果保护。
 - `test_wheel_zoom_native.ps1` 检查 x86/x64 鼠标导航策略、消息编码和结构布局，并运行 `test_quick_update.cs` 检查 C# 更新逻辑。
@@ -52,9 +53,11 @@ Tcl 测试使用 Capture 安装附带的独立解释器，在源码目录运行�
 
 `test_reference_plan.tcl` 覆盖模态确认、取消、关窗、无变化、跨页单元和过滤后导出全量映射。`test_page_auto_annotate.tcl` 仿真确认间隙的位号及页码变化，必须拒绝旧计划。真实验证只在获准使用的副本上进行。保留重排前后映射，检查跨页封装、占用跳过、原位号恢复及重开后结果。
 
-## v0.36.0 物理网络检查验收
+## v0.42.0 物理网络检查验收
 
 `test_net_review.tcl` 使用十个物理网络的模拟设计。实机使用工程副本，分别验证一只电源符号加一只器件引脚、多页同网、同名孤立网、重复单元、TP、不连接标记及没有目标页的跨页符。用网表对照物理引脚数，核对隐藏引脚和未核实提示。只改变过滤与选区，确认导出的工作簿不含被忽略项。
+
+同一页放置两个同名跨页符，另一页放一个同名跨页符。「同页重名」应显示前两个，逐行双击应分别选中对应符号。删除其中一个后旧结果应拒绝定位，重新检查后该组消失。符号名忽略大小写和首尾空格。总线符号只参与名称检查。切换页面时观察窗口是否保持在前，核对底部未完整显示的行不会跳到相邻项。
 
 ## v0.35.0 网络导航验收
 
@@ -78,7 +81,7 @@ Tcl 测试使用 Capture 安装附带的独立解释器，在源码目录运行�
 
 执行 `./test_nc_persistence.ps1 -CadenceRoots @($root16,$root17)`。该测试只修改校验通过的官方 TUTOR2 和 bench_allegro 样例的临时副本。每个样例使用独立进程验证添加、移除、重复操作、不保存退出和保存重开。用 `-RuntimeDirectory` 可指定待测的运行文件目录。测试不替快捷工具标记页面，只在模拟用户保存时调用 `SaveDesign`。实机另需检查页面星号、工具栏操作和 `Ctrl+S`。
 
-## v0.41.0 工具栏、菜单、帮助窗口与更新验收
+## v0.43.0 工具栏、菜单、帮助窗口与更新验收
 
 在项目根目录运行以下 PowerShell 命令，先把两个示例路径改为本机 Capture 16.6 和 17.4 配套的 `tclsh.exe`，分别使用 Tcl/Tk 8.4 和 8.6。
 
@@ -94,7 +97,7 @@ foreach ($engine in $engines) {
                       'test_shortcut_dialog.tcl','test_dialog_placement.tcl',
                       'test_native_toolbar.tcl','test_toolbar_palette.tcl','test_tool_pick.tcl',
                       'test_reference_copy.tcl','test_part_preview.tcl',
-                      'test_toolbar_settings.tcl','test_quick_update.tcl') {
+                      'test_toolbar_settings.tcl','test_quick_log.tcl','test_quick_update.tcl') {
         $driver = 'puts [info patchlevel]; if {[catch {source ' + $test + '} reason]} {puts stderr $::errorInfo; exit 1}; exit 0'
         $result = $driver | & $engine
         if ($LASTEXITCODE -ne 0 -or -not ($result -match '^PASS')) { throw "$engine $test" }
@@ -114,6 +117,8 @@ foreach ($engine in $engines) {
 4. 从齿轮打开「功能设置」，依次隐藏、显示工具栏，确认窗口始终可操作，开关与实际显隐一致。
 5. 进入「关于与更新」，确认启动检查默认开启。验证同一版本当天重复启动不会再自动检查，关闭开关不影响手动检查，另一版本的开关不变。核对「更新说明」打开项目更新记录。「仅下载」应只保存已校验的通用包，不修改安装目录。
 
+6. 在隔离测试账户中，同时打开两个版本。切换「调试日志」，切回另一个版本时核对开关。关闭后确认滚轮、平移和导航不再追加正常操作详情。清理日志后，两个版本的鼠标导航、工具栏布局和按键设置都应保持正常。
+
 ### 在线升级专项自查
 
 v0.33.0 已支持在线升级。首次使用时，先手动部署 v0.33.0 或更高版本。复测 v0.33.1 的更新来源时，用离线样本记录启动检查和手动检查的请求顺序。
@@ -130,7 +135,7 @@ v0.33.0 已支持在线升级。首次使用时，先手动部署 v0.33.0 或更
 
 ### 工具栏交互专项自查
 
-在两版 Capture 上分别使用工程副本，记录实际出现的是原生栏还是浮动栏。核对 TCL 为 `0.41.0`、EXE 为 `0.41.0.0`。以下步骤供实机复测，独立 Tcl 测试无法确认真实鼠标事件和窗口焦点。
+在两版 Capture 上分别使用工程副本，记录实际出现的是原生栏还是浮动栏。核对 TCL 为 `0.43.0`、EXE 为 `0.43.0.0`。以下步骤供实机复测，独立 Tcl 测试无法确认真实鼠标事件和窗口焦点。
 
 用 `test_workspace.tcl` 验证工具栏布局。滚到中间单击复选框，确认列表位置不变。对最下方露出半行的工具，单击复选框、快速双击复选框和双击名称应分别只切换该项一次。取消时布局不变，保存后重开布局仍能读到勾选结果。隐藏“重排全部页位号”只影响图标，`Alt+F9` 的绑定不变。
 

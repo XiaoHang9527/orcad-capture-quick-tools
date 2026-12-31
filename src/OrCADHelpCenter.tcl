@@ -101,9 +101,11 @@ proc ::QuickKeys::ClearFilter {} {
 }
 proc ::QuickKeys::Synchronize {args} {
     variable Window
-    foreach id {toolbar continuous wheel preview} {
+    foreach id {toolbar continuous wheel preview debug} {
         if {$id eq "continuous"} {
             set on $::QuickPick::DoubleEnabled
+        } elseif {$id eq "debug"} {
+            set on [::QuickLog::Debug]
         } else {
             set on [::OrCADQuickTools::Checked $id]
         }
@@ -113,6 +115,20 @@ proc ::QuickKeys::Synchronize {args} {
             $Window.view.options.$id.switch configure -text "\u5DF2\u5173\u95ED" -bg #ebeff4 -fg #475b73
         }
     }
+}
+proc ::QuickKeys::LogAction {cmd} {
+    variable Window
+    if {[catch {$cmd} result]} {
+        set result "\u65E5\u5FD7\u64CD\u4F5C\u5931\u8D25\u3002$result"
+    } elseif {$cmd eq "::QuickLog::Toggle"} {
+        if {[::QuickLog::Debug]} {
+            set result "\u5DF2\u5F00\u542F\u8C03\u8BD5\u65E5\u5FD7\u3002\u6392\u67E5\u7ED3\u675F\u540E\u8BF7\u5173\u95ED\uFF0C\u5206\u4EAB\u524D\u8BF7\u68C0\u67E5\u7F51\u7EDC\u540D\u7B49\u4FE1\u606F\u3002"
+        } else {
+            set result "\u5DF2\u5173\u95ED\u8C03\u8BD5\u65E5\u5FD7\u3002\u4EC5\u8BB0\u5F55\u8B66\u544A\u548C\u9519\u8BEF\u3002"
+        }
+    }
+    Synchronize
+    $Window.note.info configure -text $result
 }
 proc ::QuickKeys::ToggleOption {cmd} {
     if {$cmd eq "::QuickToolbar::Toggle"} {
@@ -352,7 +368,7 @@ proc ::QuickKeys::Options {p pad gap} {
         pack [::QuickTable::Button $p.workspace.$id $text [list ::QuickWorkspace::Action $id]] -side right -padx $gap
     }
     pack $p.workspace -fill x -padx $pad -pady $pad
-    # The double-click preference is local to settings, not a menu action.
+    # Double-click and diagnostic preferences are settings-only controls.
     set cards {}
     foreach item [::OrCADQuickTools::Catalog] {
         set id [lindex $item 0]
@@ -361,6 +377,8 @@ proc ::QuickKeys::Options {p pad gap} {
             lappend cards [list continuous {} "\u53CC\u51FB\u5DE5\u5177\u680F\u56FE\u6807\u8FDE\u7EED\u64CD\u4F5C" ::QuickPick::ToggleDouble]
         }
     }
+    set details(debug) "\u5F00\u542F\u540E\u53EF\u80FD\u8BB0\u5F55\u7F51\u7EDC\u540D\u3002\u4FDD\u7559 7 \u5929\uFF0C\u6700\u591A 5 MB\u3002"
+    lappend cards [list debug {} "\u8C03\u8BD5\u65E5\u5FD7\uFF08\u8DE8\u7248\u672C\u5171\u4EAB\uFF09" ::QuickLog::Toggle]
     foreach item $cards {
         foreach {id group label cmd} $item break
         set card $p.$id
@@ -371,7 +389,12 @@ proc ::QuickKeys::Options {p pad gap} {
             -cursor hand2 -bd 0 -relief flat -pady [expr {3*$gap}] -activebackground #dbeaff
         grid $card.title -row 0 -column 0 -sticky ew
         grid $card.detail -row 1 -column 0 -sticky ew -pady $gap
-        grid $card.switch -row 0 -column 1 -rowspan 2 -padx $pad
+        if {$id eq "debug"} {
+            $card.switch configure -command [list ::QuickKeys::LogAction $cmd]
+            grid [::QuickTable::Button $card.clear "\u6E05\u7406\u672C\u5DE5\u5177\u65E5\u5FD7" {::QuickKeys::LogAction ::QuickLog::Clear}] \
+                -row 0 -column 1 -rowspan 2 -padx $gap
+        }
+        grid $card.switch -row 0 -column 2 -rowspan 2 -padx $pad
         grid columnconfigure $card 0 -weight 1
         pack $card -fill x -pady $gap -padx $pad
     }
@@ -462,6 +485,8 @@ proc ::QuickKeys::Build {w} {
         GuideNote
     }
     bind $w <Escape> {::QuickKeys::Cancel}
+    # Another Capture version may have changed the shared diagnostic setting.
+    bind $w <Activate> {if {"%W" eq "$::QuickKeys::Window" && $::QuickKeys::Page eq "options"} {::QuickKeys::Synchronize}}
     bind $w <Control-f> {::QuickKeys::EntryFocus; break}
     bind $w <Return> {if {[winfo class %W] eq "Button"} {%W invoke; break}}
     bind $w.filters.query <Escape> {::QuickKeys::ClearFilter; focus $::QuickKeys::Window; break}

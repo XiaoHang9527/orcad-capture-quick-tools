@@ -353,16 +353,9 @@ namespace eval ::SignalsNavigation {
     variable LogFile [::OrCADQuickTools::TempPath OrCADSignalsNavigation.log]
 }
 
-proc ::SignalsNavigation::Log {message} {
+proc ::SignalsNavigation::Log {message {safe ""}} {
     variable LogFile
-    set f ""
-    catch {
-        set f [open $LogFile a]
-        fconfigure $f -encoding utf-8
-        puts $f "[clock format [clock seconds] -format {%Y-%m-%dT%H:%M:%S}] $message"
-        close $f; set f ""
-    }
-    if {$f ne ""} {catch {close $f}}
+    catch {::QuickLog::Write $LogFile $message $safe}
     puts "\u539F\u751F Signals \u5BFC\u822A\uFF1A$message"
 }
 
@@ -427,7 +420,7 @@ proc ::SignalsNavigation::Run {args} {
         return
     }
     if {[catch {set snapshot [Snapshot]} message]} {
-        Log "\u65E0\u6CD5\u8BFB\u53D6\u6240\u9009\u7F51\u7EDC\u3002$message"
+        Log "\u65E0\u6CD5\u8BFB\u53D6\u6240\u9009\u7F51\u7EDC\u3002$message" {ERROR signals snapshot failed}
         Notice "\u8BFB\u53D6\u6240\u9009\u7F51\u7EDC\u5931\u8D25\uFF1A\n$message"
         return
     }
@@ -445,7 +438,7 @@ proc ::SignalsNavigation::Refresh {snapshot} {
     set resultFile [file join $ServerDirectory request-[clock clicks].result]
     set RequestStarted [clock clicks -milliseconds]
     if {[catch {StartContext $resultFile} message]} {
-        Log "\u65E0\u6CD5\u542F\u52A8 Signals \u83DC\u5355\u64CD\u4F5C\u3002$message"
+        Log "\u65E0\u6CD5\u542F\u52A8 Signals \u83DC\u5355\u64CD\u4F5C\u3002$message" {ERROR signals helper unavailable}
         Notice "\u65E0\u6CD5\u8C03\u7528 Signals \u53F3\u952E\u83DC\u5355\u3002\n$message"
         return
     }
@@ -555,19 +548,19 @@ proc ::SignalsNavigation::PollContext {snapshot resultFile attempt} {
     catch {file delete "$resultFile.ready"}
     if {$result ne "signals-invoked" && $result ne "signals-invoked-menu-open"} {
         if {$result eq ""} {set result "\u7B49\u5F85 Signals \u8F85\u52A9\u7A0B\u5E8F\u54CD\u5E94\u8D85\u65F6\uFF0C\u8BF7\u786E\u8BA4 TCL \u548C EXE \u5DF2\u914D\u5957\u66F4\u65B0\u3002"}
-        Log "\u672A\u80FD\u786E\u8BA4 Signals \u83DC\u5355\u64CD\u4F5C\u662F\u5426\u5B8C\u6210\u3002$result"
+        Log "\u672A\u80FD\u786E\u8BA4 Signals \u83DC\u5355\u64CD\u4F5C\u662F\u5426\u5B8C\u6210\u3002$result" {ERROR signals command unconfirmed}
         Notice "\u672A\u80FD\u786E\u8BA4 Signals \u662F\u5426\u5DF2\u6267\u884C\u3002\n[ResultHint $result]"
         return
     }
     if {![StillSelected $snapshot]} {
-        Log "Signals \u83DC\u5355\u5DF2\u8FD4\u56DE\uFF0C\u4F46\u9875\u9762\u3001\u5BFC\u7EBF\u6216\u7F51\u7EDC\u5DF2\u6539\u53D8\uFF0C\u672A\u6838\u5B9E\u9762\u677F\u663E\u793A\u7ED3\u679C\u3002"
+        Log "Signals \u83DC\u5355\u5DF2\u8FD4\u56DE\uFF0C\u4F46\u9875\u9762\u3001\u5BFC\u7EBF\u6216\u7F51\u7EDC\u5DF2\u6539\u53D8\uFF0C\u672A\u6838\u5B9E\u9762\u677F\u663E\u793A\u7ED3\u679C\u3002" {WARN signals selection changed}
     } else {
         Log "Signals \u83DC\u5355\u5DF2\u8FD4\u56DE\uFF0C\u76EE\u6807\u7F51\u7EDC=[lindex $snapshot 2]\uFF0C\u5BFC\u7EBF ID=[lindex $snapshot 1]\u3002\u672A\u6838\u5B9E\u9762\u677F\u663E\u793A\u7ED3\u679C\u3002"
     }
     Log "\u6536\u5230\u54CD\u5E94\uFF0C\u8017\u65F6 [expr {[clock clicks -milliseconds]-$RequestStarted}] \u6BEB\u79D2\u3002"
     if {$result eq "signals-invoked-menu-open"} {
-        Log "\u5DF2\u8C03\u7528\u4E00\u6B21 Signals\uFF0C\u53F3\u952E\u83DC\u5355\u4ECD\u7136\u53EF\u89C1\uFF0C\u672A\u91CD\u590D\u6267\u884C\u3002"
-        Notice "Signals \u5DF2\u8C03\u7528\uFF0C\u4F46\u53F3\u952E\u83DC\u5355\u672A\u81EA\u52A8\u6536\u8D77\u3002\n\u8BF7\u6309 Esc \u5173\u95ED\u83DC\u5355\uFF0C\u65E0\u9700\u91CD\u590D\u6267\u884C [Shortcut]\u3002\n\u8BF7\u63D0\u4F9B OrCADSignalsNavigation-native.log \u4EE5\u4FBF\u5206\u6790\u3002"
+        Log "\u5DF2\u8C03\u7528\u4E00\u6B21 Signals\uFF0C\u53F3\u952E\u83DC\u5355\u4ECD\u7136\u53EF\u89C1\uFF0C\u672A\u91CD\u590D\u6267\u884C\u3002" {WARN signals popup still visible}
+        Notice "Signals \u5DF2\u8C03\u7528\uFF0C\u4F46\u53F3\u952E\u83DC\u5355\u672A\u81EA\u52A8\u6536\u8D77\u3002\n\u8BF7\u6309 Esc \u5173\u95ED\u83DC\u5355\uFF0C\u65E0\u9700\u91CD\u590D\u6267\u884C [Shortcut]\u3002\n\u82E5\u9700\u6392\u67E5\uFF0C\u53EF\u5728\u201C\u529F\u80FD\u8BBE\u7F6E\u201D\u5F00\u542F\u8C03\u8BD5\u65E5\u5FD7\u540E\u91CD\u8BD5\u3002"
     }
 }
 
@@ -2419,16 +2412,10 @@ proc ::SelectedPinNetExport::Run {} {
     if {$code} {
         ::OrCADQuickTools::FailedPick
         set logFile [::OrCADQuickTools::TempPath OrCADPinNetExport.log]
-        set channel ""
         set details ""
-        if {$logFile ne "" && ![catch {
-            set channel [open $logFile w]
-            fconfigure $channel -encoding utf-8
-            puts $channel $message
-            close $channel
-            set channel ""
-        }]} {set details "\n\n\u8BCA\u65AD\u65E5\u5FD7\uFF1A\n$logFile"}
-        if {$channel ne ""} {catch {close $channel}}
+        if {![catch {::QuickLog::Write $logFile $message {ERROR pin-net export failed}} written] && $written} {
+            set details "\n\n\u8BCA\u65AD\u65E5\u5FD7\uFF1A\n$logFile"
+        }
         catch {::QuickDialogs::Native tk_messageBox -type ok -icon error -title "\u5BFC\u51FA\u6240\u9009\u5668\u4EF6\u7684\u5F15\u811A-\u7F51\u7EDC\u8868" -message "\u5BFC\u51FA\u5931\u8D25\u3002\n$message$details"}
         puts "\u6240\u9009\u5668\u4EF6\u7684\u5F15\u811A-\u7F51\u7EDC\u8868\u5BFC\u51FA\u5931\u8D25\u3002$message"
     }
@@ -2741,7 +2728,7 @@ proc ::OrCADQuickTools::RegisterActions {} {
                 [llength [info commands ::QuickFindKey::Host]] && [::QuickFindKey::Host]} {
                 # The drawing-only bridge also handles a native key conflict.
                 set RegisteredActions($name) $binding
-                catch {::QuickToolbar::Trace "Native Find key unavailable; using focused drawing"}
+                catch {::QuickToolbar::Trace "Native Find key unavailable; using focused drawing" {WARN native find key unavailable}}
                 continue
             }
             # A rejected accelerator must not block the settings menu or later actions.
@@ -2762,6 +2749,7 @@ proc ::OrCADQuickTools::RegisterActions {} {
 }
 
 proc ::OrCADQuickTools::Initialize {} {
+    if {[llength [info commands ::QuickLog::Initialize]]} {catch {::QuickLog::Initialize}}
     if {[llength [info commands ::QuickPick::Initialize]]} {::QuickPick::Initialize}
     if {[llength [info commands ::QuickKeys::Initialize]]} {::QuickKeys::Initialize}
     if {[llength [info commands RegisterAction]]} {

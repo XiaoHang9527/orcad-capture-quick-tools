@@ -19,6 +19,17 @@ internal static class QuickBaselines
         }
         // Historical public bases for an optional second installation.
         switch (version) {
+            case "0.43.0":
+                return Match(baseTclSha256, exeSha256, "3fef3bdcfbe8c850e260553967c61557bf904dcf574f2ca17c20b4d85fab2d5c",
+                        "71ae0636bc55304108efaf0f39f90cdd7f7f8ac32dc2033dcd0e878a6cc1f7d8")
+                    || Match(baseTclSha256, exeSha256, "f8d9cb08067a8e11d2ebff39a8c7d5cc28a7f1cc251add8402753bb09251ea28",
+                        "ed834e4d9ea924436ad065dbb68ec2b08df0ad416c8e34ad0ef20f380a0658a7");
+            case "0.42.0":
+                return Match(baseTclSha256, exeSha256, "42ee4883d52e3dd833f80e5a2639a732086abac40505ae9b2f469cbaea385cd5",
+                    "2c46a7cb2526f0e9c935e72c544254e3c39a056f1391f4f168c065513d06ad30");
+            case "0.41.0":
+                return Match(baseTclSha256, exeSha256, "9cd65db89d9b73c2095ee749d16ea14c58b45cf0602104560ad3c2dd457745c2",
+                    "5edf801d430e8c364f8b46562affbb02a052de77449cb575c5f5a53deff5d356");
             case "0.40.10":
                 return Match(baseTclSha256, exeSha256, "4f3aa80328f4773b9f449debdce8d83f035915990db89e962b4134d54abd4d1b",
                     "f49829ddf4cdc44ce534878db56f5d88b2365e9c50e57c6dce3eb6324e4ad768");

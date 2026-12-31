@@ -14,6 +14,7 @@ Tcl 模块位于 `src`，辅助程序和构建脚本位于项目根目录。
 | `src/OrCADPinNetXlsx.tcl` | XLSX 写入 |
 | `src/OrCADOffPageToggle.tcl` | 跨页连接符图形替换 |
 | `src/OrCADWheelZoom.tcl` | 鼠标导航控制 |
+| `src/OrCADQuickLog.tcl`、`QuickDiagnostics.cs` | 共享调试开关、诊断文件写入、旧文件和失效状态清理 |
 | `src/OrCADPartPreview.tcl` | 单击器件的只读参数显示、字段配置及菜单开关 |
 | `src/OrCADDesignPinNetExport.tcl` | 当前 DSN 全部页面的 PIN—网络表采集与保存 |
 | `src/OrCADQuickTable.tcl` | 共享虚拟列表和窗口布局 |

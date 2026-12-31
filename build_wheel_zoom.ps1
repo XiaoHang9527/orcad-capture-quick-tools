@@ -27,7 +27,7 @@ try {
     if ($DeterministicCompiler) {
         $flags += '/deterministic+', "/pathmap:$versionDir=/_version,$PSScriptRoot=/_src"
     }
-    $sources = @('OrCADWheelZoom.cs', 'QuickBomReader.cs', 'QuickUpdate.cs', 'QuickBaselines.cs', 'QuickUpgrade.cs', 'QuickInstall.cs', 'UpgradeDialog.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
+    $sources = @('OrCADWheelZoom.cs', 'QuickDiagnostics.cs', 'QuickBomReader.cs', 'QuickUpdate.cs', 'QuickBaselines.cs', 'QuickUpgrade.cs', 'QuickInstall.cs', 'UpgradeDialog.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
     & $compiler @flags "/win32manifest:$manifest" "/out:$OutputPath" @sources $versionSource
     if ($LASTEXITCODE -ne 0) { throw 'Wheel helper compilation failed.' }
     Write-Output ('Built wheel helper ' + $version + ': ' + $OutputPath)

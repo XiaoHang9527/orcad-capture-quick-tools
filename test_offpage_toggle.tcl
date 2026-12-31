@@ -6,7 +6,17 @@ set ::env(TEMP) $::offpageTestTemp
 if {[info exists ::env(TMP)]} {set ::offpageSavedTmp $::env(TMP)}
 set ::env(TMP) $::offpageTestTemp
 source [file join [file dirname [info script]] src OrCADQuickTools.core.tcl]
+source [file join [file dirname [info script]] src OrCADQuickLog.tcl]
 source [file join [file dirname [info script]] src OrCADOffPageToggle.tcl]
+set ::testDebug 0
+proc ::QuickLog::Debug {} {return $::testDebug}
+proc readToggleLog {} {
+    set channel [open $::OffPageDirection::LogFile r]
+    fconfigure $channel -encoding utf-8
+    set text [read $channel]
+    close $channel
+    return $text
+}
 proc assert {value message} {if {!$value} {error $message}}
 set ::statusSerial 0
 proc DboState {} {
@@ -444,6 +454,7 @@ set ::data(o2,source) OFFPAGELEFT-L
 ::OffPageDirection::Run
 assert [expr {[llength $::messages]==0 && $::writes==2 && !$::OffPageDirection::Busy}] "Repeated hotkey use prompted or failed"
 ::OffPageDirection::Verify n$::serial $original OFFPAGELEFT-L $saved(basis)
+assert [expr {![file exists $::OffPageDirection::LogFile]}] "Ordinary Alt+F5 created a diagnostic log"
 reset
 set ::data(o1,source) CUSTOM
 ::OffPageDirection::Run
@@ -455,12 +466,23 @@ set body [lindex $errorDialog [expr {[lsearch -exact $errorDialog -message]+1}]]
 assert [expr {$title eq "\u5207\u6362\u8DE8\u9875\u7B26\u53F7\u65B9\u5411 - Alt+F5"}] "Alt+F5 title is not localized"
 assert [expr {[string first "\u6682\u4E0D\u652F\u6301\u8DE8\u9875\u7B26\u53F7 CUSTOM" $body]>=0 && [string first "\u8BCA\u65AD\u65E5\u5FD7" $body]>=0 &&
     [string first "OrCADOffPageToggle.log" $body]>=0}] "Localized dialog lost the symbol or diagnostics path"
-set logChannel [open $::OffPageDirection::LogFile r]
-fconfigure $logChannel -encoding utf-8
-set logText [read $logChannel]
-close $logChannel
+set logText [readToggleLog]
+assert [expr {[string first "ERROR off-page toggle failed" $logText] >= 0 &&
+    [string first "CUSTOM" $logText] < 0 && [string first $::data(o1,name) $logText] < 0 &&
+    [string first "SNAPSHOT" $logText] < 0 && [string first "hotspot" $logText] < 0}] "Default log lost the error code or leaked design details"
+set ::testDebug 1
+reset
+::OffPageDirection::Run
+reset
+set ::data(o1,source) CUSTOM
+::OffPageDirection::Run
+set logText [readToggleLog]
 assert [expr {[string first "SUCCESS: changed=1" $logText]>=0 && [string first "ERROR: \u6682\u4E0D\u652F\u6301\u8DE8\u9875\u7B26\u53F7 CUSTOM" $logText]>=0 &&
     [string first "SNAPSHOT id=" $logText]>=0}] "Technical trace or Chinese diagnostics missing from log file"
+set ::testDebug 0
+reset
+::OffPageDirection::Run
+assert [expr {[readToggleLog] eq $logText}] "Successful Alt+F5 still logged after disabling debug mode"
 puts "PASS: first/repeated Alt+F5 execute silently; names and geometry verified; actual error popup retained"
 reset
 set ::OffPageDirection::LogFile $::offpageTestTemp

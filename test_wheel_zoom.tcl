@@ -18,8 +18,11 @@ proc ::OrCADWheel::WriteText {path value} {
     if {$::failWrite && $path eq $::OrCADWheel::StateFile} {error "file temporarily locked"}
     set ::files($path) $value
 }
-rename ::OrCADWheel::Log ::OrCADWheel::NativeLog
-proc ::OrCADWheel::Log {message} {lappend ::controllerLogs $message}
+namespace eval ::QuickLog {}
+proc ::QuickLog::Write {path message {safe ""}} {
+    lappend ::controllerLogs $message
+    if {$safe ne ""} {lappend ::safeLogs $safe}
+}
 proc IsSchematicViewActive {} {return $::schematic}
 proc tk_messageBox args {lappend ::messages $args; return ok}
 rename ::OrCADWheel::RequestStop ::OrCADWheel::NativeRequestStop
@@ -31,7 +34,9 @@ proc ::OrCADWheel::RequestStop {} {
     if {$::OrCADWheel::StateFile ne ""} {::OrCADWheel::WriteText $::OrCADWheel::StateFile 0}
 }
 set ::launches {}; set ::messages {}; set ::failLaunch 0
-set ::failWrite 0; set ::controllerLogs {}
+set ::failWrite 0; set ::controllerLogs {}; set ::safeLogs {}
+assert {[file tail $::OrCADWheel::LogFile] eq "OrCADWheelZoom.log" &&
+        [file tail $::OrCADWheel::ControllerLogFile] eq "OrCADWheelZoom-controller.log"} "Wheel diagnostics must not accumulate per PID"
 set ::helperExists 1; set ::statusAge 0; set ::schematic 1
 set ::OrCADWheel::Directory mock
 set ::OrCADWheel::Preference mock-preference
@@ -75,6 +80,7 @@ set ::messages {}
 ::OrCADWheel::Toggle
 assert {$::OrCADWheel::Enabled && [llength $::messages] == 0} "Toggle startup error"
 assert {[llength $::launches] == $count} "Quick toggle launched before stop acknowledgement"
+assert {![llength $::safeLogs]} "Normal wheel start or toggle logged a warning"
 ::OrCADWheel::StopFinished 0 {}
 assert {$::OrCADWheel::StateFile ne $stoppedPath} "Reopen reused a status file from the old helper"
 after cancel $::OrCADWheel::CheckTimer
@@ -90,6 +96,8 @@ set ::files($::OrCADWheel::StateFile.status) "error: hook failed"
 ::OrCADWheel::CheckStarted 0 0
 assert {!$::OrCADWheel::Enabled} "Native startup error not handled"
 assert {[string first "error: hook failed" [join $::controllerLogs]] >= 0} "Native startup diagnostic was lost"
+assert {[lindex $::safeLogs end] eq "ERROR wheel startup failed" &&
+        [string first "hook failed" [join $::safeLogs]] < 0} "Default startup log lost the safe code or leaked native details"
 ::OrCADWheel::StopFinished 0 {}
 
 ::OrCADWheel::Enable
@@ -176,4 +184,7 @@ assert {[catch {::OrCADWheel::Enable} reason] && [string first "\u627E\u4E0D\u52
 set ::helperExists 1; set ::failLaunch 1
 assert {[catch {::OrCADWheel::Enable}]} "Launch error not propagated"
 assert {!$::OrCADWheel::Enabled} "Launch error left controller enabled"
+assert {[lsearch -exact $::safeLogs "WARN wheel health check failed"] >= 0 &&
+        [lsearch -exact $::safeLogs "WARN wheel state write failed"] >= 0 &&
+        [lsearch -exact $::safeLogs "ERROR wheel stop not confirmed"] >= 0} "Missing controller warning/error diagnostics"
 puts "PASS: wheel startup, runtime fault retry, supervised recovery/backoff, diagnostics, view gate, persistence and shutdown"

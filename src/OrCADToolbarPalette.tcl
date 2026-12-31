@@ -1,9 +1,10 @@
 # Right-hand floating palette for hosts which silently reject InsertXMLToolbar.
-# No grabs, topmost flag, global bindings, shortcut registration or polling.
+# No grabs, topmost flag, global bindings or shortcut registration. Follows
+# the Capture frame via an out-of-process WinEvent helper channel when active.
 namespace eval ::QuickPalette {
     variable Window .orcadQuickPalette
     variable Helper [file join $::OrCADWheel::Directory OrCADWheelZoom.exe]
-    foreach {key value} {TipTimer {} Area {} Drag {} Watch 0} {
+    foreach {key value} {TipTimer {} Area {} Drag {} Watch 0 Offset {} Layout {} WatchPipe {} WatchSerial 0 Rebuilding 0} {
         if {![info exists $key]} {variable $key $value}
     }
     unset key value
@@ -29,11 +30,48 @@ proc ::QuickPalette::Bounds {} {
         $r-$l >= 200 && $b-$t >= 260} {return [list $l $t $r $b]}
     return {}
 }
-proc ::QuickPalette::Geometry {area width height} {
+proc ::QuickPalette::LayoutSpec {area {count -1}} {
+    set height [expr {[lindex $area 3]-[lindex $area 1]}]
+    set size [expr {$height >= 560 ? 24 : 16}]
+    if {$count < 0} {set count [llength [::QuickToolbar::Items]]}
+    set capacity [expr {($height-34)/($size+8)}]
+    if {$capacity < 1} {set capacity 1}
+    set columns [expr {($count+$capacity-1)/$capacity}]
+    if {$columns < 1} {set columns 1}
+    set rows [expr {($count+$columns-1)/$columns}]
+    return [list $size $columns $rows $count]
+}
+proc ::QuickPalette::Geometry {area width height {offset {}}} {
     foreach {l t r b} $area break
-    set x [::NetNavigator::Clamp [expr {$r-90-$width}] $l [expr {$r-$width}]]
-    set y [::NetNavigator::Clamp [expr {$t+($b-$t-$height)/2}] $t [expr {$b-$height}]]
+    set maxX [expr {$r-$width}]
+    if {$maxX < $l} {set maxX $l}
+    set maxY [expr {$b-$height}]
+    if {$maxY < $t} {set maxY $t}
+    if {[llength $offset] == 3} {
+        foreach {anchor dx dy} $offset break
+        if {$anchor eq "left"} {
+            set rawX [expr {$l+$dx}]
+        } else {
+            set rawX [expr {$r-$width-$dx}]
+        }
+        set rawY [expr {$t+$dy}]
+    } else {
+        set rawX [expr {$r-90-$width}]
+        set rawY [expr {$t+($b-$t-$height)/2}]
+    }
+    set x [::NetNavigator::Clamp $rawX $l $maxX]
+    set y [::NetNavigator::Clamp $rawY $t $maxY]
     return "+$x+$y"
+}
+proc ::QuickPalette::RememberOffset {x y width height area} {
+    variable Offset
+    if {[llength $area] != 4} {return}
+    foreach {l t r b} $area break
+    if {$x + $width/2.0 <= ($l + $r)/2.0} {
+        set Offset [list left [expr {$x-$l}] [expr {$y-$t}]]
+    } else {
+        set Offset [list right [expr {$r-$width-$x}] [expr {$y-$t}]]
+    }
 }
 proc ::QuickPalette::Photo {id size} {
     return [::QuickToolbarIcons::Photo ::QuickPalette::img_$id $id $size]
@@ -130,29 +168,39 @@ proc ::QuickPalette::Click {id} {
     ::QuickToolbar::Run $id
 }
 proc ::QuickPalette::StartDrag {x y} {
-    variable Window; variable Drag
+    variable Window; variable Drag; variable Area; variable WatchPipe
+    if {$WatchPipe eq ""} {
+        set fresh [Bounds]
+        if {$fresh ne ""} {set Area $fresh}
+    }
     set Drag [list [expr {$x-[winfo rootx $Window]}] [expr {$y-[winfo rooty $Window]}]]
 }
 proc ::QuickPalette::Move {x y} {
     variable Window; variable Drag; variable Area
-    if {$Drag eq ""} {return}
+    if {$Drag eq "" || [llength $Area] != 4} {return}
     foreach {l t r b} $Area break
-    set x [::NetNavigator::Clamp [expr {$x-[lindex $Drag 0]}] $l [expr {$r-[winfo width $Window]}]]
-    set y [::NetNavigator::Clamp [expr {$y-[lindex $Drag 1]}] $t [expr {$b-[winfo height $Window]}]]
-    wm geometry $Window "+$x+$y"
+    set width [winfo width $Window]
+    set height [winfo height $Window]
+    set maxX [expr {$r-$width}]
+    if {$maxX < $l} {set maxX $l}
+    set maxY [expr {$b-$height}]
+    if {$maxY < $t} {set maxY $t}
+    set nx [::NetNavigator::Clamp [expr {$x-[lindex $Drag 0]}] $l $maxX]
+    set ny [::NetNavigator::Clamp [expr {$y-[lindex $Drag 1]}] $t $maxY]
+    wm geometry $Window "+$nx+$ny"
+    RememberOffset $nx $ny $width $height $Area
+}
+proc ::QuickPalette::Destroyed {widget} {
+    variable Window; variable Rebuilding
+    if {$widget eq $Window && !$Rebuilding} {StopWatch}
 }
 proc ::QuickPalette::Build {area} {
-    variable Window; variable Watch
+    variable Window; variable Watch; variable Offset; variable Layout
     set w $Window
-    set height [expr {[lindex $area 3]-[lindex $area 1]}]
-    set size [expr {$height >= 560 ? 24 : 16}]
     set items [::QuickToolbar::Items]
     set count [llength $items]
-    set capacity [expr {($height-34)/($size+8)}]
-    if {$capacity < 1} {set capacity 1}
-    set columns [expr {($count+$capacity-1)/$capacity}]
-    if {$columns < 1} {set columns 1}
-    set rows [expr {($count+$columns-1)/$columns}]
+    foreach {size columns rows _} [LayoutSpec $area $count] break
+    set Layout [list $size $columns $rows $count]
     toplevel $w -bg #abbccc -borderwidth 1
     wm withdraw $w
     wm title $w "OrCAD Quick Tools"
@@ -171,6 +219,7 @@ proc ::QuickPalette::Build {area} {
     bind $w.grip <B1-Motion> {::QuickPalette::Move %X %Y}
     bind $w.grip <ButtonRelease-1> {set ::QuickPalette::Drag {}}
     bind $w <Escape> ::QuickPick::Cancel
+    bind $w <Destroy> {::QuickPalette::Destroyed %W}
     set i 0
     foreach item $items {
         set id [lindex $item 0]
@@ -193,7 +242,7 @@ proc ::QuickPalette::Build {area} {
     }
     RefreshModes
     update idletasks
-    wm geometry $w [Geometry $area [winfo reqwidth $w] [winfo reqheight $w]]
+    wm geometry $w [Geometry $area [winfo reqwidth $w] [winfo reqheight $w] $Offset]
 }
 # Reuse the invoking window. Reopening it would also reposition it, reset
 # the scroll position and risk reviving a dialog the user already closed.
@@ -231,7 +280,7 @@ proc ::QuickPalette::OwnerDone {channel {ticket {}}} {
         fileevent $channel readable {}
         fconfigure $channel -blocking 1
         if {[catch {close $channel} reason]} {
-            ::QuickToolbar::Trace "owner failed: $reason"
+            ::QuickToolbar::Trace "owner failed: $reason" {WARN toolbar owner failed}
         } else {
             ::QuickToolbar::Trace "owner verified by helper"
         }
@@ -258,19 +307,122 @@ proc ::QuickPalette::Attach {{ticket {}}} {
         fileevent $channel readable [list ::QuickPalette::OwnerDone $channel $ticket]
     } reason]} {::QuickToolbar::Trace "owner unavailable: $reason"}
 }
+proc ::QuickPalette::CanWatch {} {
+    variable Helper
+    return [expr {[::NetNavigator::AdoptionEnabled] &&
+        ![info exists ::env(ORCAD_BUNDLE_TEST_ENTRY)] &&
+        [llength [info commands ::IsSchematicViewActive]] &&
+        [file isfile $Helper]}]
+}
+proc ::QuickPalette::StopWatch {} {
+    variable WatchPipe; variable WatchSerial
+    incr WatchSerial
+    if {$WatchPipe eq ""} {return}
+    set p $WatchPipe
+    set WatchPipe ""
+    catch {fileevent $p readable {}}
+    catch {puts $p stop; flush $p}
+    catch {close $p}
+}
+proc ::QuickPalette::StartWatch {} {
+    variable Helper; variable WatchPipe; variable WatchSerial
+    if {$WatchPipe ne "" || ![CanWatch]} {return 0}
+    set generation [incr WatchSerial]
+    if {[catch {
+        set p [open [list | $Helper --watch-toolbar [pid]] r+]
+        fconfigure $p -blocking 0 -translation auto -encoding ascii -buffering line
+        fileevent $p readable [list ::QuickPalette::WatchRead $p $generation]
+        set WatchPipe $p
+    } reason]} {
+        StopWatch
+        ::QuickToolbar::Trace "toolbar watch unavailable: $reason" {WARN toolbar watch unavailable}
+        return 0
+    }
+    return 1
+}
+proc ::QuickPalette::WatchRead {p generation} {
+    variable WatchPipe; variable WatchSerial
+    if {$p ne $WatchPipe || $generation != $WatchSerial} {return}
+    set latest {}
+    set closed 0
+    while {1} {
+        if {[catch {gets $p line} n]} {
+            set closed 1
+            break
+        }
+        if {$n < 0} {
+            if {[eof $p]} {set closed 1}
+            break
+        }
+        if {$line eq "toolbar-watch-ready"} {
+            ::QuickToolbar::Trace "toolbar watch ready"
+        } elseif {[regexp {^area (-?[0-9]+) (-?[0-9]+) (-?[0-9]+) (-?[0-9]+)$} $line _ l t r b]} {
+            set latest [list $l $t $r $b]
+        }
+    }
+    if {[llength $latest]} {Relocate $latest}
+    if {$closed} {
+        StopWatch
+        ::QuickToolbar::Trace "toolbar watch closed"
+    }
+}
+proc ::QuickPalette::Relocate {area} {
+    variable Window; variable Area; variable Drag; variable Layout; variable Offset; variable Rebuilding
+    if {![Visible] || [llength $area] != 4} {return}
+    foreach {l t r b} $area break
+    if {$r-$l < 200 || $b-$t < 260 || $area eq $Area} {return}
+    set Area $area
+    if {$Drag ne ""} {return}
+    CancelTip
+    if {[LayoutSpec $area] eq $Layout} {
+        set width [winfo width $Window]
+        set height [winfo height $Window]
+        if {$width <= 1} {set width [winfo reqwidth $Window]}
+        if {$height <= 1} {set height [winfo reqheight $Window]}
+        wm geometry $Window [Geometry $area $width $height $Offset]
+        return
+    }
+    set Rebuilding 1
+    set failed [catch {
+        destroy $Window
+        Build $area
+        wm deiconify $Window
+        update idletasks
+        if {[Visible]} {Attach}
+    } reason]
+    set Rebuilding 0
+    if {$failed} {
+        ::QuickToolbar::Trace "relocate failed: $reason" {WARN toolbar relocate failed}
+    }
+}
 proc ::QuickPalette::Hide {} {
-    variable Window
+    variable Window; variable Drag
+    set Drag {}
+    StopWatch
     ::QuickPick::Cancel
     CancelTip
     if {[llength [info commands ::winfo]] && [winfo exists $Window]} {wm withdraw $Window}
 }
 proc ::QuickPalette::Show {area {ticket {}}} {
-    variable Window; variable Area
+    variable Window; variable Area; variable Layout; variable Offset; variable Rebuilding
     if {![llength [info commands ::toplevel]]} {error "\u5F53\u524D\u7A0B\u5E8F\u6CA1\u6709\u52A0\u8F7D Tk\u3002"}
-    if {![winfo exists $Window] || $area ne $Area} {
+    set spec [LayoutSpec $area]
+    if {![winfo exists $Window] || $Area eq "" || $Layout ne $spec} {
         set Area {}
-        if {[winfo exists $Window]} {destroy $Window}
-        Build $area
+        set Rebuilding 1
+        set failed [catch {
+            if {[winfo exists $Window]} {destroy $Window}
+            Build $area
+        } reason]
+        set Rebuilding 0
+        if {$failed} {error $reason}
+        set Area $area
+    } elseif {$area ne $Area} {
+        set width [winfo width $Window]
+        set height [winfo height $Window]
+        if {$width <= 1} {set width [winfo reqwidth $Window]}
+        if {$height <= 1} {set height [winfo reqheight $Window]}
+        wm geometry $Window [Geometry $area $width $height $Offset]
         set Area $area
     }
     # Check before mapping: a delayed retry must not mistake the focus
@@ -283,4 +435,5 @@ proc ::QuickPalette::Show {area {ticket {}}} {
     if {!$preserve} {set ticket {}}
     Attach $ticket
     if {$preserve} {RestoreSettings $ticket 0}
+    StartWatch
 }

@@ -1,4 +1,4 @@
-# OrCAD Capture Quick Tools - 2026.12.30 / merged two-file edition / helper 0.41
+# OrCAD Capture Quick Tools - 2026.12.31 / merged two-file edition / helper 0.44
 # Runtime: OrCADQuickTools.tcl + OrCADWheelZoom.exe in the same directory.
 # Tcl 8.4; ASCII source / Unicode-escaped UI; no external Tcl source calls.
 #
@@ -26,7 +26,8 @@
 #   21 REFERENCE MAPPING PREVIEW AND SESSION RECEIPT
 #   22 WORKSPACE PREFERENCES AND DIAGNOSTICS
 #   23 READ-ONLY BOM COMPARISON
-#   24 INITIALIZATION (runs only after all modules are defined)
+#   24 DIAGNOSTIC LOGGING AND RETENTION
+#   25 INITIALIZATION (runs only after all modules are defined)
 #
 # EXTENDING: implement a namespaced command and add one six-field record
 # to ::OrCADQuickTools::Defaults in module 01. See EXTENDING.md.
@@ -34,8 +35,8 @@
 # Prefer editing src modules and rebuilding with build_tcl_bundle.ps1.
 # If editing this published file directly, sync edits into src before rebuilding.
 
-namespace eval ::QuickToolsHelp { variable ReleaseVersion 2026.12.30 }
-namespace eval ::QuickToolsHelp { variable ToolsVersion 0.41.0 }
+namespace eval ::QuickToolsHelp { variable ReleaseVersion 2026.12.31 }
+namespace eval ::QuickToolsHelp { variable ToolsVersion 0.44.0 }
 
 # ============================================================================
 # BEGIN MODULE: 01 CORE / ACTION REGISTRY / EDITING OPERATIONS / HELP
@@ -396,16 +397,9 @@ namespace eval ::SignalsNavigation {
     variable LogFile [::OrCADQuickTools::TempPath OrCADSignalsNavigation.log]
 }
 
-proc ::SignalsNavigation::Log {message} {
+proc ::SignalsNavigation::Log {message {safe ""}} {
     variable LogFile
-    set f ""
-    catch {
-        set f [open $LogFile a]
-        fconfigure $f -encoding utf-8
-        puts $f "[clock format [clock seconds] -format {%Y-%m-%dT%H:%M:%S}] $message"
-        close $f; set f ""
-    }
-    if {$f ne ""} {catch {close $f}}
+    catch {::QuickLog::Write $LogFile $message $safe}
     puts "\u539F\u751F Signals \u5BFC\u822A\uFF1A$message"
 }
 
@@ -470,7 +464,7 @@ proc ::SignalsNavigation::Run {args} {
         return
     }
     if {[catch {set snapshot [Snapshot]} message]} {
-        Log "\u65E0\u6CD5\u8BFB\u53D6\u6240\u9009\u7F51\u7EDC\u3002$message"
+        Log "\u65E0\u6CD5\u8BFB\u53D6\u6240\u9009\u7F51\u7EDC\u3002$message" {ERROR signals snapshot failed}
         Notice "\u8BFB\u53D6\u6240\u9009\u7F51\u7EDC\u5931\u8D25\uFF1A\n$message"
         return
     }
@@ -488,7 +482,7 @@ proc ::SignalsNavigation::Refresh {snapshot} {
     set resultFile [file join $ServerDirectory request-[clock clicks].result]
     set RequestStarted [clock clicks -milliseconds]
     if {[catch {StartContext $resultFile} message]} {
-        Log "\u65E0\u6CD5\u542F\u52A8 Signals \u83DC\u5355\u64CD\u4F5C\u3002$message"
+        Log "\u65E0\u6CD5\u542F\u52A8 Signals \u83DC\u5355\u64CD\u4F5C\u3002$message" {ERROR signals helper unavailable}
         Notice "\u65E0\u6CD5\u8C03\u7528 Signals \u53F3\u952E\u83DC\u5355\u3002\n$message"
         return
     }
@@ -598,19 +592,19 @@ proc ::SignalsNavigation::PollContext {snapshot resultFile attempt} {
     catch {file delete "$resultFile.ready"}
     if {$result ne "signals-invoked" && $result ne "signals-invoked-menu-open"} {
         if {$result eq ""} {set result "\u7B49\u5F85 Signals \u8F85\u52A9\u7A0B\u5E8F\u54CD\u5E94\u8D85\u65F6\uFF0C\u8BF7\u786E\u8BA4 TCL \u548C EXE \u5DF2\u914D\u5957\u66F4\u65B0\u3002"}
-        Log "\u672A\u80FD\u786E\u8BA4 Signals \u83DC\u5355\u64CD\u4F5C\u662F\u5426\u5B8C\u6210\u3002$result"
+        Log "\u672A\u80FD\u786E\u8BA4 Signals \u83DC\u5355\u64CD\u4F5C\u662F\u5426\u5B8C\u6210\u3002$result" {ERROR signals command unconfirmed}
         Notice "\u672A\u80FD\u786E\u8BA4 Signals \u662F\u5426\u5DF2\u6267\u884C\u3002\n[ResultHint $result]"
         return
     }
     if {![StillSelected $snapshot]} {
-        Log "Signals \u83DC\u5355\u5DF2\u8FD4\u56DE\uFF0C\u4F46\u9875\u9762\u3001\u5BFC\u7EBF\u6216\u7F51\u7EDC\u5DF2\u6539\u53D8\uFF0C\u672A\u6838\u5B9E\u9762\u677F\u663E\u793A\u7ED3\u679C\u3002"
+        Log "Signals \u83DC\u5355\u5DF2\u8FD4\u56DE\uFF0C\u4F46\u9875\u9762\u3001\u5BFC\u7EBF\u6216\u7F51\u7EDC\u5DF2\u6539\u53D8\uFF0C\u672A\u6838\u5B9E\u9762\u677F\u663E\u793A\u7ED3\u679C\u3002" {WARN signals selection changed}
     } else {
         Log "Signals \u83DC\u5355\u5DF2\u8FD4\u56DE\uFF0C\u76EE\u6807\u7F51\u7EDC=[lindex $snapshot 2]\uFF0C\u5BFC\u7EBF ID=[lindex $snapshot 1]\u3002\u672A\u6838\u5B9E\u9762\u677F\u663E\u793A\u7ED3\u679C\u3002"
     }
     Log "\u6536\u5230\u54CD\u5E94\uFF0C\u8017\u65F6 [expr {[clock clicks -milliseconds]-$RequestStarted}] \u6BEB\u79D2\u3002"
     if {$result eq "signals-invoked-menu-open"} {
-        Log "\u5DF2\u8C03\u7528\u4E00\u6B21 Signals\uFF0C\u53F3\u952E\u83DC\u5355\u4ECD\u7136\u53EF\u89C1\uFF0C\u672A\u91CD\u590D\u6267\u884C\u3002"
-        Notice "Signals \u5DF2\u8C03\u7528\uFF0C\u4F46\u53F3\u952E\u83DC\u5355\u672A\u81EA\u52A8\u6536\u8D77\u3002\n\u8BF7\u6309 Esc \u5173\u95ED\u83DC\u5355\uFF0C\u65E0\u9700\u91CD\u590D\u6267\u884C [Shortcut]\u3002\n\u8BF7\u63D0\u4F9B OrCADSignalsNavigation-native.log \u4EE5\u4FBF\u5206\u6790\u3002"
+        Log "\u5DF2\u8C03\u7528\u4E00\u6B21 Signals\uFF0C\u53F3\u952E\u83DC\u5355\u4ECD\u7136\u53EF\u89C1\uFF0C\u672A\u91CD\u590D\u6267\u884C\u3002" {WARN signals popup still visible}
+        Notice "Signals \u5DF2\u8C03\u7528\uFF0C\u4F46\u53F3\u952E\u83DC\u5355\u672A\u81EA\u52A8\u6536\u8D77\u3002\n\u8BF7\u6309 Esc \u5173\u95ED\u83DC\u5355\uFF0C\u65E0\u9700\u91CD\u590D\u6267\u884C [Shortcut]\u3002\n\u82E5\u9700\u6392\u67E5\uFF0C\u53EF\u5728\u201C\u529F\u80FD\u8BBE\u7F6E\u201D\u5F00\u542F\u8C03\u8BD5\u65E5\u5FD7\u540E\u91CD\u8BD5\u3002"
     }
 }
 
@@ -2462,16 +2456,10 @@ proc ::SelectedPinNetExport::Run {} {
     if {$code} {
         ::OrCADQuickTools::FailedPick
         set logFile [::OrCADQuickTools::TempPath OrCADPinNetExport.log]
-        set channel ""
         set details ""
-        if {$logFile ne "" && ![catch {
-            set channel [open $logFile w]
-            fconfigure $channel -encoding utf-8
-            puts $channel $message
-            close $channel
-            set channel ""
-        }]} {set details "\n\n\u8BCA\u65AD\u65E5\u5FD7\uFF1A\n$logFile"}
-        if {$channel ne ""} {catch {close $channel}}
+        if {![catch {::QuickLog::Write $logFile $message {ERROR pin-net export failed}} written] && $written} {
+            set details "\n\n\u8BCA\u65AD\u65E5\u5FD7\uFF1A\n$logFile"
+        }
         catch {::QuickDialogs::Native tk_messageBox -type ok -icon error -title "\u5BFC\u51FA\u6240\u9009\u5668\u4EF6\u7684\u5F15\u811A-\u7F51\u7EDC\u8868" -message "\u5BFC\u51FA\u5931\u8D25\u3002\n$message$details"}
         puts "\u6240\u9009\u5668\u4EF6\u7684\u5F15\u811A-\u7F51\u7EDC\u8868\u5BFC\u51FA\u5931\u8D25\u3002$message"
     }
@@ -2784,7 +2772,7 @@ proc ::OrCADQuickTools::RegisterActions {} {
                 [llength [info commands ::QuickFindKey::Host]] && [::QuickFindKey::Host]} {
                 # The drawing-only bridge also handles a native key conflict.
                 set RegisteredActions($name) $binding
-                catch {::QuickToolbar::Trace "Native Find key unavailable; using focused drawing"}
+                catch {::QuickToolbar::Trace "Native Find key unavailable; using focused drawing" {WARN native find key unavailable}}
                 continue
             }
             # A rejected accelerator must not block the settings menu or later actions.
@@ -2805,6 +2793,7 @@ proc ::OrCADQuickTools::RegisterActions {} {
 }
 
 proc ::OrCADQuickTools::Initialize {} {
+    if {[llength [info commands ::QuickLog::Initialize]]} {catch {::QuickLog::Initialize}}
     if {[llength [info commands ::QuickPick::Initialize]]} {::QuickPick::Initialize}
     if {[llength [info commands ::QuickKeys::Initialize]]} {::QuickKeys::Initialize}
     if {[llength [info commands RegisterAction]]} {
@@ -3271,22 +3260,12 @@ proc ::OffPageDirection::Target {name} {
         default {error "\u6682\u4E0D\u652F\u6301\u8DE8\u9875\u7B26\u53F7 $name\u3002\u8BF7\u9009\u62E9 OFFPAGELEFT-L\u3001OFFPAGELEFT-R\u3001OFFPAGELEFT/L \u6216 OFFPAGELEFT/R\u3002"}
     }
 }
-proc ::OffPageDirection::Log {message {summary ""}} {
+proc ::OffPageDirection::Log {message {summary ""} {safe ""}} {
     variable LogFile
-    # The console gets a readable summary. Keep native details and traces in the log.
+    # Only opt-in debug diagnostics may persist the native details and traces.
     if {$summary eq ""} {set summary $message}
     catch {puts "\u8DE8\u9875\u7B26\u53F7\uFF1A$summary"}
-    if {$LogFile ne ""} {
-        set f ""
-        catch {
-            set f [open $LogFile a]
-            fconfigure $f -encoding utf-8
-            puts $f $message
-            close $f
-            set f ""
-        }
-        if {$f ne ""} {catch {close $f}}
-    }
+    if {$LogFile ne ""} {catch {::QuickLog::Write $LogFile $message $safe}}
 }
 
 # Work only with typed objects returned by the page iterator. Never cast
@@ -3612,7 +3591,7 @@ proc ::OffPageDirection::VerifyDisplayFont {property savedFont name} {
         catch {DboTclHelper_sDeleteLOGFONT $actualFont}
     }
     if {$code} {
-        Log "Display font verification unavailable for $name: $message" "\u65E0\u6CD5\u6838\u5B9E $name \u7684\u663E\u793A\u5B57\u4F53\u3002$message"
+        Log "Display font verification unavailable for $name: $message" "\u65E0\u6CD5\u6838\u5B9E $name \u7684\u663E\u793A\u5B57\u4F53\u3002$message" {WARN off-page font verification unavailable}
     } elseif {$expected != $actual} {
         error "$name \u7684\u663E\u793A\u5B57\u4F53\u53D1\u751F\u53D8\u5316\uFF0C\u9884\u671F\u5B57\u4F53 ID \u4E3A $expected\uFF0C\u5B9E\u9645\u4E3A $actual\u3002"
     }
@@ -3755,9 +3734,9 @@ proc ::OffPageDirection::Execute {} {
         }
         catch {DboTclHelper_sEvalPage $page}
         catch {Menu "View::Zoom::Redraw"}
-        catch {Log "FAILED: $details" "\u5207\u6362\u5931\u8D25\u3002$message"}
+        catch {Log "FAILED: $details" "\u5207\u6362\u5931\u8D25\u3002$message" {ERROR off-page replacement failed}}
         if {[llength $failures]} {
-            Log "RESTORE FAILURES: $failures" "\u539F\u7B26\u53F7\u672A\u80FD\u5168\u90E8\u6062\u590D\uFF0C\u8BF7\u52FF\u4FDD\u5B58\u3002"
+            Log "RESTORE FAILURES: $failures" "\u539F\u7B26\u53F7\u672A\u80FD\u5168\u90E8\u6062\u590D\uFF0C\u8BF7\u52FF\u4FDD\u5B58\u3002" {ERROR off-page rollback incomplete}
             error "\u6062\u590D\u539F\u7B26\u53F7\u5931\u8D25\uFF01\u8BF7\u52FF\u4FDD\u5B58\u5F53\u524D\u8BBE\u8BA1\u3002\u8BF7\u5173\u95ED\u8BBE\u8BA1\u540E\u91CD\u65B0\u6253\u5F00\u5907\u4EFD\u3002\n\n$message\n[join $failures "\n"]"
         }
         error "$message\n\n\u5DF2\u6062\u590D\u5904\u7406\u8FC7\u7684\u8FDE\u63A5\u7B26\uFF0C\u672C\u6B21\u5207\u6362\u672A\u5B8C\u6210\u3002"
@@ -3778,7 +3757,7 @@ proc ::OffPageDirection::Run {} {
     set Busy 0
     if {$code} {
         if {[llength [info commands ::QuickPick::Cancel]]} {::QuickPick::Cancel}
-        catch {Log "ERROR: $message\n$::errorInfo" "$message"}
+        catch {Log "ERROR: $message\n$::errorInfo" "$message" {ERROR off-page toggle failed}}
         ::QuickDialogs::Native tk_messageBox -type ok -icon error -title "\u5207\u6362\u8DE8\u9875\u7B26\u53F7\u65B9\u5411 - [::QuickToolsHelp::Binding ::OrCADQuickTools::ToggleOffPage]" \
             -message "\u8DE8\u9875\u7B26\u53F7\u65B9\u5411\u5207\u6362\u672A\u5B8C\u6210\u3002\n$message\n\n\u8BCA\u65AD\u65E5\u5FD7\n$LogFile"
     }
@@ -3802,22 +3781,14 @@ namespace eval ::OrCADWheel {
     }
     unset name initial
     if {![info exists StateFile]} {variable StateFile ""}
-    variable LogFile [::OrCADQuickTools::TempPath OrCADWheelZoom-[pid].log]
-    variable ControllerLogFile [::OrCADQuickTools::TempPath OrCADWheelZoom-[pid]-controller.log]
+    variable LogFile [::OrCADQuickTools::TempPath OrCADWheelZoom.log]
+    variable ControllerLogFile [::OrCADQuickTools::TempPath OrCADWheelZoom-controller.log]
     variable Preference [::OrCADQuickTools::PreferencePath wheel-zoom.enabled]
 }
 
-proc ::OrCADWheel::Log {message} {
+proc ::OrCADWheel::Log {message {safe ""}} {
     variable ControllerLogFile
-    set f ""
-    catch {
-        set f [open $ControllerLogFile a]
-        fconfigure $f -encoding utf-8
-        puts $f "[clock format [clock seconds] -format {%Y-%m-%dT%H:%M:%S}] $message"
-        close $f
-        set f ""
-    }
-    if {$f ne ""} {catch {close $f}}
+    catch {::QuickLog::Write $ControllerLogFile $message $safe}
 }
 
 # Enabled is the user's intent. Transient runtime faults must not silently turn
@@ -3832,16 +3803,16 @@ proc ::OrCADWheel::Recover {reason} {
     if {$now - $RecoveryWindow >= 60} {set RecoveryWindow $now; set Recoveries 0}
     if {$Recoveries >= 3} {
         set NextRecovery [expr {$RecoveryWindow + 60}]
-        Log "\u5DF2\u8FBE\u5230\u6BCF\u5206\u949F\u91CD\u8BD5\u4E0A\u9650\uFF0C\u4E0B\u6B21\u6062\u590D\u65F6\u95F4\u6233\u4E3A $NextRecovery\u3002\u539F\u56E0\uFF1A$reason"
+        Log "\u5DF2\u8FBE\u5230\u6BCF\u5206\u949F\u91CD\u8BD5\u4E0A\u9650\uFF0C\u4E0B\u6B21\u6062\u590D\u65F6\u95F4\u6233\u4E3A $NextRecovery\u3002\u539F\u56E0\uFF1A$reason" {WARN wheel recovery limit reached}
         return
     }
     incr Recoveries
     set NextRecovery [expr {$now + 10}]
     set Running 0; set Recovering 1; set HealthFailures 0
-    Log "\u7B2C $Recoveries \u6B21\u5C1D\u8BD5\u6062\u590D\u9F20\u6807\u5BFC\u822A\u3002\u539F\u56E0\uFF1A$reason"
+    Log "\u7B2C $Recoveries \u6B21\u5C1D\u8BD5\u6062\u590D\u9F20\u6807\u5BFC\u822A\u3002\u539F\u56E0\uFF1A$reason" {WARN wheel recovery requested}
     if {[catch {RequestStop} err]} {
         set Recovering 0
-        Log "\u65E0\u6CD5\u8BF7\u6C42\u505C\u6B62\u8F85\u52A9\u7A0B\u5E8F\uFF0C\u5C06\u7EE7\u7EED\u91CD\u8BD5\u3002$err"
+        Log "\u65E0\u6CD5\u8BF7\u6C42\u505C\u6B62\u8F85\u52A9\u7A0B\u5E8F\uFF0C\u5C06\u7EE7\u7EED\u91CD\u8BD5\u3002$err" {ERROR wheel stop request failed}
     }
 }
 
@@ -3875,7 +3846,7 @@ proc ::OrCADWheel::StopFinished {failed message} {
     set StopChannel ""
     if {$failed} {
         set Recovering 0
-        Log "\u672A\u80FD\u786E\u8BA4\u9F20\u6807\u5BFC\u822A\u8F85\u52A9\u7A0B\u5E8F\u5DF2\u9000\u51FA\u3002$message"
+        Log "\u672A\u80FD\u786E\u8BA4\u9F20\u6807\u5BFC\u822A\u8F85\u52A9\u7A0B\u5E8F\u5DF2\u9000\u51FA\u3002$message" {ERROR wheel stop not confirmed}
         catch {puts "\u672A\u80FD\u786E\u8BA4\u9F20\u6807\u5BFC\u822A\u8F85\u52A9\u7A0B\u5E8F\u5DF2\u9000\u51FA\u3002$message"}
         if {!$Enabled || $StartNotify} {
             catch {::QuickDialogs::Native tk_messageBox -type ok -icon warning -title "\u9F20\u6807\u5BFC\u822A" \
@@ -3891,7 +3862,7 @@ proc ::OrCADWheel::StopFinished {failed message} {
         if {[catch {StartHelper $StartNotify} message]} {
             if {$Recovering} {
                 set Recovering 0
-                Log "\u65E0\u6CD5\u91CD\u65B0\u542F\u52A8\u9F20\u6807\u5BFC\u822A\u8F85\u52A9\u7A0B\u5E8F\u3002$message"
+                Log "\u65E0\u6CD5\u91CD\u65B0\u542F\u52A8\u9F20\u6807\u5BFC\u822A\u8F85\u52A9\u7A0B\u5E8F\u3002$message" {ERROR wheel restart failed}
             } else {Fail $message $StartNotify}
         }
     } else {
@@ -3919,9 +3890,9 @@ proc ::OrCADWheel::Remember {value} {
 
 proc ::OrCADWheel::Fail {message notify} {
     variable LogFile; variable ControllerLogFile
-    Log "\u9F20\u6807\u5BFC\u822A\u542F\u52A8\u5931\u8D25\u3002$message"
+    Log "\u9F20\u6807\u5BFC\u822A\u542F\u52A8\u5931\u8D25\u3002$message" {ERROR wheel startup failed}
     catch {::OrCADWheel::Disable}
-    puts "\u9F20\u6807\u5BFC\u822A\u672A\u542F\u52A8\u3002$message\n\u65E5\u5FD7\uFF1A$LogFile"
+    puts "\u9F20\u6807\u5BFC\u822A\u672A\u542F\u52A8\u3002$message\n\u65E5\u5FD7\uFF1A$ControllerLogFile"
     if {$notify} {
         catch {::QuickDialogs::Native tk_messageBox -icon error -type ok -title "\u9F20\u6807\u5BFC\u822A" \
             -message "\u9F20\u6807\u5BFC\u822A\u542F\u52A8\u5931\u8D25\u3002\n$message\n\n\u8BCA\u65AD\u65E5\u5FD7\uFF1A\n$ControllerLogFile\n$LogFile"}
@@ -3949,7 +3920,7 @@ proc ::OrCADWheel::CheckStarted {attempt notify} {
         set Running 1
         puts "\u9F20\u6807\u5BFC\u822A\u5DF2\u5F00\u542F\u3002\u6EDA\u8F6E\u7F29\u653E\uFF0C\u6309\u4F4F\u53F3\u952E\u62D6\u52A8\u753B\u5E03\u3002"
         if {$notify} {
-            if {[catch {Remember 1} message]} {Log "\u65E0\u6CD5\u4FDD\u5B58\u9F20\u6807\u5BFC\u822A\u8BBE\u7F6E\u3002$message"}
+            if {[catch {Remember 1} message]} {Log "\u65E0\u6CD5\u4FDD\u5B58\u9F20\u6807\u5BFC\u822A\u8BBE\u7F6E\u3002$message" {WARN wheel preference write failed}}
         }
         set ::OrCADWheel::StartNotify 0
         return
@@ -3959,7 +3930,7 @@ proc ::OrCADWheel::CheckStarted {attempt notify} {
         if {$status == "stopped"} {set status "\u8F85\u52A9\u7A0B\u5E8F\u5DF2\u505C\u6B62\uFF08stopped\uFF09\u3002"}
         if {$Recovering} {
             set Recovering 0; set Running 0
-            Log "\u6062\u590D\u9F20\u6807\u5BFC\u822A\u5931\u8D25\uFF0C\u7A0D\u540E\u91CD\u8BD5\u3002$status"
+            Log "\u6062\u590D\u9F20\u6807\u5BFC\u822A\u5931\u8D25\uFF0C\u7A0D\u540E\u91CD\u8BD5\u3002$status" {ERROR wheel recovery failed}
             return
         }
         ::OrCADWheel::Fail $status $notify
@@ -3993,7 +3964,7 @@ proc ::OrCADWheel::Heartbeat {} {
     } err]} {
         incr WriteFailures
         if {$WriteFailures == 1 || $WriteFailures % 25 == 0} {
-            Log "\u5199\u5165\u9F20\u6807\u5BFC\u822A\u72B6\u6001\u5931\u8D25 $WriteFailures \u6B21\uFF0C\u5C06\u7EE7\u7EED\u91CD\u8BD5\u3002$err"
+            Log "\u5199\u5165\u9F20\u6807\u5BFC\u822A\u72B6\u6001\u5931\u8D25 $WriteFailures \u6B21\uFF0C\u5C06\u7EE7\u7EED\u91CD\u8BD5\u3002$err" {WARN wheel state write failed}
         }
         set Timer [after 400 ::OrCADWheel::Heartbeat]
         return
@@ -4007,7 +3978,7 @@ proc ::OrCADWheel::Heartbeat {} {
         if {$status == "stopped" || [string match "error:*" $status]} {error "\u8F85\u52A9\u7A0B\u5E8F\u672A\u8FD0\u884C\u3002\u72B6\u6001\uFF1A$status"}
     } err]} {
         incr HealthFailures
-        if {$HealthFailures == 1} {Log "\u8F85\u52A9\u7A0B\u5E8F\u72B6\u6001\u5F02\u5E38\uFF0C\u6B63\u5728\u590D\u67E5\u3002$err"}
+        if {$HealthFailures == 1} {Log "\u8F85\u52A9\u7A0B\u5E8F\u72B6\u6001\u5F02\u5E38\uFF0C\u6B63\u5728\u590D\u67E5\u3002$err" {WARN wheel health check failed}}
         if {$HealthFailures >= 3} {::OrCADWheel::Recover $err}
     } else {
         set HealthFailures 0
@@ -4083,6 +4054,7 @@ proc ::OrCADWheel::Toggle {} {
             if {$failed} {error $preferenceError}
         } else {::OrCADWheel::Enable 1}
     } err]} {
+        Log $err {ERROR wheel toggle failed}
         ::QuickDialogs::Native tk_messageBox -icon error -type ok -title "\u9F20\u6807\u5BFC\u822A" -message "\u5207\u6362\u9F20\u6807\u5BFC\u822A\u65F6\u53D1\u751F\u9519\u8BEF\u3002\n$err"
         return
     }
@@ -4752,8 +4724,9 @@ proc ::NetNavigator::OwnerResult {channel w id {ownerVariable ::NetNavigator::ow
     set failed [catch {close $channel} message]
     if {![winfo exists $w] || [winfo id $w] ne $id} {return}
     set owned [expr {!$failed}]
-    if {$kind eq "finder"} {
-        catch {::QuickToolbar::Trace "Find owner verified=$owned by helper"}
+    if {$kind ne "navigator"} {
+        set label [expr {$kind eq "finder" ? "Find" : "NetReview"}]
+        catch {::QuickToolbar::Trace "$label owner verified=$owned by helper"}
     } elseif {$failed} {
         puts "\u7F51\u7EDC\u5BFC\u822A\u672A\u80FD\u786E\u8BA4\u7A97\u53E3\u5DF2\u5173\u8054\u5230 Capture\u3002$message"
     }
@@ -4763,8 +4736,12 @@ proc ::NetNavigator::Attach {w {ownerVariable ::NetNavigator::owned} {kind navig
     upvar #0 $ownerVariable owned
     set owned 0
     if {![AdoptionEnabled]} {return}
-    set command --own-navigator
-    if {$kind eq "finder"} {set command --own-finder}
+    switch -- $kind {
+        navigator {set command --own-navigator}
+        finder {set command --own-finder; set label Find}
+        netreview {set command --own-net-review; set label NetReview}
+        default {error "Unknown Capture popup type"}
+    }
     if {[llength [info commands ::SetAppWindowAsParent]] && [llength [info commands ::GetParent]]} {
         if {[catch {
             set frame [::GetParent [winfo id $w]]
@@ -4772,10 +4749,10 @@ proc ::NetNavigator::Attach {w {ownerVariable ::NetNavigator::owned} {kind navig
             ::SetAppWindowAsParent $frame
             set owner [::GetParent $frame]
             set owned [expr {$owner ne "" && $owner != 0}]
-        } message] && $kind ne "finder"} {puts "\u7F51\u7EDC\u5BFC\u822A\u65E0\u6CD5\u901A\u8FC7 Capture \u5173\u8054\u7A97\u53E3\uFF0C\u5C06\u5C1D\u8BD5\u4F7F\u7528\u8F85\u52A9\u7A0B\u5E8F\u3002$message"}
+        } message] && $kind eq "navigator"} {puts "\u7F51\u7EDC\u5BFC\u822A\u65E0\u6CD5\u901A\u8FC7 Capture \u5173\u8054\u7A97\u53E3\uFF0C\u5C06\u5C1D\u8BD5\u4F7F\u7528\u8F85\u52A9\u7A0B\u5E8F\u3002$message"}
     }
     if {$owned} {
-        if {$kind eq "finder"} {catch {::QuickToolbar::Trace "Find owner verified=1 by Capture"}}
+        if {$kind ne "navigator"} {catch {::QuickToolbar::Trace "$label owner verified=1 by Capture"}}
         return
     }
     # Let the UI pump messages while Windows establishes the owner relationship.
@@ -4786,8 +4763,8 @@ proc ::NetNavigator::Attach {w {ownerVariable ::NetNavigator::owned} {kind navig
         fconfigure $channel -blocking 0
         fileevent $channel readable [list ::NetNavigator::OwnerResult $channel $w $id $ownerVariable $kind]
     } message]} {
-        if {$kind eq "finder"} {
-            catch {::QuickToolbar::Trace "Find owner helper unavailable"}
+        if {$kind ne "navigator"} {
+            catch {::QuickToolbar::Trace "$label owner helper unavailable"}
             return
         }
         puts "\u7F51\u7EDC\u5BFC\u822A\u65E0\u6CD5\u5C06\u7A97\u53E3\u5173\u8054\u5230 Capture\u3002$message"
@@ -5850,7 +5827,10 @@ proc ::QuickToolbar::Run {id args} {
     } reason]
     if {$failed} {::QuickPick::Cancel}
     set Running 0
-    if {$failed} {::OrCADQuickTools::Log "\u5DE5\u5177\u680F\u64CD\u4F5C\u5931\u8D25\u3002$reason"}
+    if {$failed} {
+        Trace $reason {ERROR toolbar command failed}
+        ::OrCADQuickTools::Log "\u5DE5\u5177\u680F\u64CD\u4F5C\u5931\u8D25\u3002$reason"
+    }
 }
 # Capture expects one Tcl command name per action, not a script with arguments.
 proc ::QuickToolbar::Bind {kind id} {
@@ -5884,16 +5864,11 @@ proc ::QuickToolbar::MakeRecords {dir} {
     }
     return $records
 }
-proc ::QuickToolbar::Trace {message} {
-    # One small log per Capture process. Do not log selections or design data.
-    set f ""
+proc ::QuickToolbar::Trace {message {safe ""}} {
     catch {
-        set path [::OrCADQuickTools::TempPath OrCADQuickTools-Toolbar-[pid].log]
-        set f [open $path a]
-        fconfigure $f -encoding utf-8
-        puts $f "[clock format [clock seconds] -format %T] [string range $message 0 400]"
+        set path [::OrCADQuickTools::TempPath OrCADQuickTools-Toolbar.log]
+        ::QuickLog::Write $path $message $safe
     }
-    if {$f ne ""} {catch {close $f}}
 }
 proc ::QuickToolbar::NativeId {} {
     variable Title
@@ -5946,7 +5921,7 @@ proc ::QuickToolbar::ShowPalette {{attempt 0} {ticket {}}} {
     } reason]} {
         set State failed
         catch {::QuickPalette::Hide}
-        Trace "palette error: $reason"
+        Trace "palette error: $reason" {ERROR toolbar palette failed}
         ::OrCADQuickTools::Log "\u5FEB\u6377\u5DE5\u5177\u680F\u6253\u5F00\u5931\u8D25\u3002$reason"
         return 0
     }
@@ -5990,6 +5965,7 @@ proc ::QuickToolbar::ApplyToggle {ticket} {
     }
     set old $Enabled
     if {[catch {::QuickPreferences::Write $Preference $requested} reason]} {
+        Trace $reason {ERROR toolbar preference write failed}
         ::OrCADQuickTools::Log "\u5DE5\u5177\u680F\u8BBE\u7F6E\u672A\u4FDD\u5B58\u3002$reason"
         return
     }
@@ -5998,7 +5974,7 @@ proc ::QuickToolbar::ApplyToggle {ticket} {
     if {$Pending ne ""} {after cancel $Pending; set Pending ""}
     if {$State eq "loaded" && [NativeId]} {
         if {[catch {Menu "View::Toolbar::$Title"} reason]} {
-            Trace "native toggle error: $reason"
+            Trace "native toggle error: $reason" {ERROR native toolbar toggle failed}
             ::OrCADQuickTools::Log "\u8BF7\u4ECE View > Toolbar > $Title \u5207\u6362\u3002$reason"
         }
     } elseif {$State eq "idle"} {
@@ -6020,6 +5996,7 @@ proc ::QuickToolbar::Initialize {} {
     set Ready 1
     if {[file isfile $Preference]} {
         if {[catch {set value [string trim [::QuickPreferences::Read $Preference]]} reason]} {
+            Trace $reason {WARN toolbar preference read failed}
             puts "\u5DE5\u5177\u680F\u914D\u7F6E\u8BFB\u53D6\u5931\u8D25\u3002$reason"
         } elseif {$value eq "0" || $value eq "1"} {set Enabled $value}
     }
@@ -6302,11 +6279,12 @@ proc ::QuickKeys::Commit {} {
 # Development source: src/OrCADToolbarPalette.tcl
 # ============================================================================
 # Right-hand floating palette for hosts which silently reject InsertXMLToolbar.
-# No grabs, topmost flag, global bindings, shortcut registration or polling.
+# No grabs, topmost flag, global bindings or shortcut registration. Follows
+# the Capture frame via an out-of-process WinEvent helper channel when active.
 namespace eval ::QuickPalette {
     variable Window .orcadQuickPalette
     variable Helper [file join $::OrCADWheel::Directory OrCADWheelZoom.exe]
-    foreach {key value} {TipTimer {} Area {} Drag {} Watch 0} {
+    foreach {key value} {TipTimer {} Area {} Drag {} Watch 0 Offset {} Layout {} WatchPipe {} WatchSerial 0 Rebuilding 0} {
         if {![info exists $key]} {variable $key $value}
     }
     unset key value
@@ -6332,11 +6310,48 @@ proc ::QuickPalette::Bounds {} {
         $r-$l >= 200 && $b-$t >= 260} {return [list $l $t $r $b]}
     return {}
 }
-proc ::QuickPalette::Geometry {area width height} {
+proc ::QuickPalette::LayoutSpec {area {count -1}} {
+    set height [expr {[lindex $area 3]-[lindex $area 1]}]
+    set size [expr {$height >= 560 ? 24 : 16}]
+    if {$count < 0} {set count [llength [::QuickToolbar::Items]]}
+    set capacity [expr {($height-34)/($size+8)}]
+    if {$capacity < 1} {set capacity 1}
+    set columns [expr {($count+$capacity-1)/$capacity}]
+    if {$columns < 1} {set columns 1}
+    set rows [expr {($count+$columns-1)/$columns}]
+    return [list $size $columns $rows $count]
+}
+proc ::QuickPalette::Geometry {area width height {offset {}}} {
     foreach {l t r b} $area break
-    set x [::NetNavigator::Clamp [expr {$r-90-$width}] $l [expr {$r-$width}]]
-    set y [::NetNavigator::Clamp [expr {$t+($b-$t-$height)/2}] $t [expr {$b-$height}]]
+    set maxX [expr {$r-$width}]
+    if {$maxX < $l} {set maxX $l}
+    set maxY [expr {$b-$height}]
+    if {$maxY < $t} {set maxY $t}
+    if {[llength $offset] == 3} {
+        foreach {anchor dx dy} $offset break
+        if {$anchor eq "left"} {
+            set rawX [expr {$l+$dx}]
+        } else {
+            set rawX [expr {$r-$width-$dx}]
+        }
+        set rawY [expr {$t+$dy}]
+    } else {
+        set rawX [expr {$r-90-$width}]
+        set rawY [expr {$t+($b-$t-$height)/2}]
+    }
+    set x [::NetNavigator::Clamp $rawX $l $maxX]
+    set y [::NetNavigator::Clamp $rawY $t $maxY]
     return "+$x+$y"
+}
+proc ::QuickPalette::RememberOffset {x y width height area} {
+    variable Offset
+    if {[llength $area] != 4} {return}
+    foreach {l t r b} $area break
+    if {$x + $width/2.0 <= ($l + $r)/2.0} {
+        set Offset [list left [expr {$x-$l}] [expr {$y-$t}]]
+    } else {
+        set Offset [list right [expr {$r-$width-$x}] [expr {$y-$t}]]
+    }
 }
 proc ::QuickPalette::Photo {id size} {
     return [::QuickToolbarIcons::Photo ::QuickPalette::img_$id $id $size]
@@ -6433,29 +6448,39 @@ proc ::QuickPalette::Click {id} {
     ::QuickToolbar::Run $id
 }
 proc ::QuickPalette::StartDrag {x y} {
-    variable Window; variable Drag
+    variable Window; variable Drag; variable Area; variable WatchPipe
+    if {$WatchPipe eq ""} {
+        set fresh [Bounds]
+        if {$fresh ne ""} {set Area $fresh}
+    }
     set Drag [list [expr {$x-[winfo rootx $Window]}] [expr {$y-[winfo rooty $Window]}]]
 }
 proc ::QuickPalette::Move {x y} {
     variable Window; variable Drag; variable Area
-    if {$Drag eq ""} {return}
+    if {$Drag eq "" || [llength $Area] != 4} {return}
     foreach {l t r b} $Area break
-    set x [::NetNavigator::Clamp [expr {$x-[lindex $Drag 0]}] $l [expr {$r-[winfo width $Window]}]]
-    set y [::NetNavigator::Clamp [expr {$y-[lindex $Drag 1]}] $t [expr {$b-[winfo height $Window]}]]
-    wm geometry $Window "+$x+$y"
+    set width [winfo width $Window]
+    set height [winfo height $Window]
+    set maxX [expr {$r-$width}]
+    if {$maxX < $l} {set maxX $l}
+    set maxY [expr {$b-$height}]
+    if {$maxY < $t} {set maxY $t}
+    set nx [::NetNavigator::Clamp [expr {$x-[lindex $Drag 0]}] $l $maxX]
+    set ny [::NetNavigator::Clamp [expr {$y-[lindex $Drag 1]}] $t $maxY]
+    wm geometry $Window "+$nx+$ny"
+    RememberOffset $nx $ny $width $height $Area
+}
+proc ::QuickPalette::Destroyed {widget} {
+    variable Window; variable Rebuilding
+    if {$widget eq $Window && !$Rebuilding} {StopWatch}
 }
 proc ::QuickPalette::Build {area} {
-    variable Window; variable Watch
+    variable Window; variable Watch; variable Offset; variable Layout
     set w $Window
-    set height [expr {[lindex $area 3]-[lindex $area 1]}]
-    set size [expr {$height >= 560 ? 24 : 16}]
     set items [::QuickToolbar::Items]
     set count [llength $items]
-    set capacity [expr {($height-34)/($size+8)}]
-    if {$capacity < 1} {set capacity 1}
-    set columns [expr {($count+$capacity-1)/$capacity}]
-    if {$columns < 1} {set columns 1}
-    set rows [expr {($count+$columns-1)/$columns}]
+    foreach {size columns rows _} [LayoutSpec $area $count] break
+    set Layout [list $size $columns $rows $count]
     toplevel $w -bg #abbccc -borderwidth 1
     wm withdraw $w
     wm title $w "OrCAD Quick Tools"
@@ -6474,6 +6499,7 @@ proc ::QuickPalette::Build {area} {
     bind $w.grip <B1-Motion> {::QuickPalette::Move %X %Y}
     bind $w.grip <ButtonRelease-1> {set ::QuickPalette::Drag {}}
     bind $w <Escape> ::QuickPick::Cancel
+    bind $w <Destroy> {::QuickPalette::Destroyed %W}
     set i 0
     foreach item $items {
         set id [lindex $item 0]
@@ -6496,7 +6522,7 @@ proc ::QuickPalette::Build {area} {
     }
     RefreshModes
     update idletasks
-    wm geometry $w [Geometry $area [winfo reqwidth $w] [winfo reqheight $w]]
+    wm geometry $w [Geometry $area [winfo reqwidth $w] [winfo reqheight $w] $Offset]
 }
 # Reuse the invoking window. Reopening it would also reposition it, reset
 # the scroll position and risk reviving a dialog the user already closed.
@@ -6534,7 +6560,7 @@ proc ::QuickPalette::OwnerDone {channel {ticket {}}} {
         fileevent $channel readable {}
         fconfigure $channel -blocking 1
         if {[catch {close $channel} reason]} {
-            ::QuickToolbar::Trace "owner failed: $reason"
+            ::QuickToolbar::Trace "owner failed: $reason" {WARN toolbar owner failed}
         } else {
             ::QuickToolbar::Trace "owner verified by helper"
         }
@@ -6561,19 +6587,122 @@ proc ::QuickPalette::Attach {{ticket {}}} {
         fileevent $channel readable [list ::QuickPalette::OwnerDone $channel $ticket]
     } reason]} {::QuickToolbar::Trace "owner unavailable: $reason"}
 }
+proc ::QuickPalette::CanWatch {} {
+    variable Helper
+    return [expr {[::NetNavigator::AdoptionEnabled] &&
+        ![info exists ::env(ORCAD_BUNDLE_TEST_ENTRY)] &&
+        [llength [info commands ::IsSchematicViewActive]] &&
+        [file isfile $Helper]}]
+}
+proc ::QuickPalette::StopWatch {} {
+    variable WatchPipe; variable WatchSerial
+    incr WatchSerial
+    if {$WatchPipe eq ""} {return}
+    set p $WatchPipe
+    set WatchPipe ""
+    catch {fileevent $p readable {}}
+    catch {puts $p stop; flush $p}
+    catch {close $p}
+}
+proc ::QuickPalette::StartWatch {} {
+    variable Helper; variable WatchPipe; variable WatchSerial
+    if {$WatchPipe ne "" || ![CanWatch]} {return 0}
+    set generation [incr WatchSerial]
+    if {[catch {
+        set p [open [list | $Helper --watch-toolbar [pid]] r+]
+        fconfigure $p -blocking 0 -translation auto -encoding ascii -buffering line
+        fileevent $p readable [list ::QuickPalette::WatchRead $p $generation]
+        set WatchPipe $p
+    } reason]} {
+        StopWatch
+        ::QuickToolbar::Trace "toolbar watch unavailable: $reason" {WARN toolbar watch unavailable}
+        return 0
+    }
+    return 1
+}
+proc ::QuickPalette::WatchRead {p generation} {
+    variable WatchPipe; variable WatchSerial
+    if {$p ne $WatchPipe || $generation != $WatchSerial} {return}
+    set latest {}
+    set closed 0
+    while {1} {
+        if {[catch {gets $p line} n]} {
+            set closed 1
+            break
+        }
+        if {$n < 0} {
+            if {[eof $p]} {set closed 1}
+            break
+        }
+        if {$line eq "toolbar-watch-ready"} {
+            ::QuickToolbar::Trace "toolbar watch ready"
+        } elseif {[regexp {^area (-?[0-9]+) (-?[0-9]+) (-?[0-9]+) (-?[0-9]+)$} $line _ l t r b]} {
+            set latest [list $l $t $r $b]
+        }
+    }
+    if {[llength $latest]} {Relocate $latest}
+    if {$closed} {
+        StopWatch
+        ::QuickToolbar::Trace "toolbar watch closed"
+    }
+}
+proc ::QuickPalette::Relocate {area} {
+    variable Window; variable Area; variable Drag; variable Layout; variable Offset; variable Rebuilding
+    if {![Visible] || [llength $area] != 4} {return}
+    foreach {l t r b} $area break
+    if {$r-$l < 200 || $b-$t < 260 || $area eq $Area} {return}
+    set Area $area
+    if {$Drag ne ""} {return}
+    CancelTip
+    if {[LayoutSpec $area] eq $Layout} {
+        set width [winfo width $Window]
+        set height [winfo height $Window]
+        if {$width <= 1} {set width [winfo reqwidth $Window]}
+        if {$height <= 1} {set height [winfo reqheight $Window]}
+        wm geometry $Window [Geometry $area $width $height $Offset]
+        return
+    }
+    set Rebuilding 1
+    set failed [catch {
+        destroy $Window
+        Build $area
+        wm deiconify $Window
+        update idletasks
+        if {[Visible]} {Attach}
+    } reason]
+    set Rebuilding 0
+    if {$failed} {
+        ::QuickToolbar::Trace "relocate failed: $reason" {WARN toolbar relocate failed}
+    }
+}
 proc ::QuickPalette::Hide {} {
-    variable Window
+    variable Window; variable Drag
+    set Drag {}
+    StopWatch
     ::QuickPick::Cancel
     CancelTip
     if {[llength [info commands ::winfo]] && [winfo exists $Window]} {wm withdraw $Window}
 }
 proc ::QuickPalette::Show {area {ticket {}}} {
-    variable Window; variable Area
+    variable Window; variable Area; variable Layout; variable Offset; variable Rebuilding
     if {![llength [info commands ::toplevel]]} {error "\u5F53\u524D\u7A0B\u5E8F\u6CA1\u6709\u52A0\u8F7D Tk\u3002"}
-    if {![winfo exists $Window] || $area ne $Area} {
+    set spec [LayoutSpec $area]
+    if {![winfo exists $Window] || $Area eq "" || $Layout ne $spec} {
         set Area {}
-        if {[winfo exists $Window]} {destroy $Window}
-        Build $area
+        set Rebuilding 1
+        set failed [catch {
+            if {[winfo exists $Window]} {destroy $Window}
+            Build $area
+        } reason]
+        set Rebuilding 0
+        if {$failed} {error $reason}
+        set Area $area
+    } elseif {$area ne $Area} {
+        set width [winfo width $Window]
+        set height [winfo height $Window]
+        if {$width <= 1} {set width [winfo reqwidth $Window]}
+        if {$height <= 1} {set height [winfo reqheight $Window]}
+        wm geometry $Window [Geometry $area $width $height $Offset]
         set Area $area
     }
     # Check before mapping: a delayed retry must not mistake the focus
@@ -6586,6 +6715,7 @@ proc ::QuickPalette::Show {area {ticket {}}} {
     if {!$preserve} {set ticket {}}
     Attach $ticket
     if {$preserve} {RestoreSettings $ticket 0}
+    StartWatch
 }
 # END MODULE: 12 CAPTURE TOOLBAR FALLBACK
 
@@ -6696,9 +6826,11 @@ proc ::QuickKeys::ClearFilter {} {
 }
 proc ::QuickKeys::Synchronize {args} {
     variable Window
-    foreach id {toolbar continuous wheel preview} {
+    foreach id {toolbar continuous wheel preview debug} {
         if {$id eq "continuous"} {
             set on $::QuickPick::DoubleEnabled
+        } elseif {$id eq "debug"} {
+            set on [::QuickLog::Debug]
         } else {
             set on [::OrCADQuickTools::Checked $id]
         }
@@ -6708,6 +6840,20 @@ proc ::QuickKeys::Synchronize {args} {
             $Window.view.options.$id.switch configure -text "\u5DF2\u5173\u95ED" -bg #ebeff4 -fg #475b73
         }
     }
+}
+proc ::QuickKeys::LogAction {cmd} {
+    variable Window
+    if {[catch {$cmd} result]} {
+        set result "\u65E5\u5FD7\u64CD\u4F5C\u5931\u8D25\u3002$result"
+    } elseif {$cmd eq "::QuickLog::Toggle"} {
+        if {[::QuickLog::Debug]} {
+            set result "\u5DF2\u5F00\u542F\u8C03\u8BD5\u65E5\u5FD7\u3002\u6392\u67E5\u7ED3\u675F\u540E\u8BF7\u5173\u95ED\uFF0C\u5206\u4EAB\u524D\u8BF7\u68C0\u67E5\u7F51\u7EDC\u540D\u7B49\u4FE1\u606F\u3002"
+        } else {
+            set result "\u5DF2\u5173\u95ED\u8C03\u8BD5\u65E5\u5FD7\u3002\u4EC5\u8BB0\u5F55\u8B66\u544A\u548C\u9519\u8BEF\u3002"
+        }
+    }
+    Synchronize
+    $Window.note.info configure -text $result
 }
 proc ::QuickKeys::ToggleOption {cmd} {
     if {$cmd eq "::QuickToolbar::Toggle"} {
@@ -6947,7 +7093,7 @@ proc ::QuickKeys::Options {p pad gap} {
         pack [::QuickTable::Button $p.workspace.$id $text [list ::QuickWorkspace::Action $id]] -side right -padx $gap
     }
     pack $p.workspace -fill x -padx $pad -pady $pad
-    # The double-click preference is local to settings, not a menu action.
+    # Double-click and diagnostic preferences are settings-only controls.
     set cards {}
     foreach item [::OrCADQuickTools::Catalog] {
         set id [lindex $item 0]
@@ -6956,6 +7102,8 @@ proc ::QuickKeys::Options {p pad gap} {
             lappend cards [list continuous {} "\u53CC\u51FB\u5DE5\u5177\u680F\u56FE\u6807\u8FDE\u7EED\u64CD\u4F5C" ::QuickPick::ToggleDouble]
         }
     }
+    set details(debug) "\u5F00\u542F\u540E\u53EF\u80FD\u8BB0\u5F55\u7F51\u7EDC\u540D\u3002\u4FDD\u7559 7 \u5929\uFF0C\u6700\u591A 5 MB\u3002"
+    lappend cards [list debug {} "\u8C03\u8BD5\u65E5\u5FD7\uFF08\u8DE8\u7248\u672C\u5171\u4EAB\uFF09" ::QuickLog::Toggle]
     foreach item $cards {
         foreach {id group label cmd} $item break
         set card $p.$id
@@ -6966,7 +7114,12 @@ proc ::QuickKeys::Options {p pad gap} {
             -cursor hand2 -bd 0 -relief flat -pady [expr {3*$gap}] -activebackground #dbeaff
         grid $card.title -row 0 -column 0 -sticky ew
         grid $card.detail -row 1 -column 0 -sticky ew -pady $gap
-        grid $card.switch -row 0 -column 1 -rowspan 2 -padx $pad
+        if {$id eq "debug"} {
+            $card.switch configure -command [list ::QuickKeys::LogAction $cmd]
+            grid [::QuickTable::Button $card.clear "\u6E05\u7406\u672C\u5DE5\u5177\u65E5\u5FD7" {::QuickKeys::LogAction ::QuickLog::Clear}] \
+                -row 0 -column 1 -rowspan 2 -padx $gap
+        }
+        grid $card.switch -row 0 -column 2 -rowspan 2 -padx $pad
         grid columnconfigure $card 0 -weight 1
         pack $card -fill x -pady $gap -padx $pad
     }
@@ -7057,6 +7210,8 @@ proc ::QuickKeys::Build {w} {
         GuideNote
     }
     bind $w <Escape> {::QuickKeys::Cancel}
+    # Another Capture version may have changed the shared diagnostic setting.
+    bind $w <Activate> {if {"%W" eq "$::QuickKeys::Window" && $::QuickKeys::Page eq "options"} {::QuickKeys::Synchronize}}
     bind $w <Control-f> {::QuickKeys::EntryFocus; break}
     bind $w <Return> {if {[winfo class %W] eq "Button"} {%W invoke; break}}
     bind $w.filters.query <Escape> {::QuickKeys::ClearFilter; focus $::QuickKeys::Window; break}
@@ -7230,7 +7385,7 @@ proc ::QuickMenu::RefreshNow {} {
     set Pending ""
     if {[catch {RefreshMenu} reason]} {
         set State unverified
-        catch {::QuickToolbar::Trace "menu refresh failed: $reason"}
+        catch {::QuickToolbar::Trace "menu refresh failed: $reason" {WARN menu refresh failed}}
     }
 }
 
@@ -8001,7 +8156,7 @@ proc ::QuickTable::Window {w title} {
     pack $w.status -side bottom -fill x
     bind $w.status <Configure> {if {%w > 60} {%W configure -wraplength [expr {%w-28}]}}
 }
-proc ::QuickTable::Show {w width height {where right} {modal 0}} {
+proc ::QuickTable::Show {w width height {where right} {modal 0} {kind navigator}} {
     set area [::QuickDialogs::Area $w]
     foreach {l t r b} $area break
     set line [font metrics $::QuickTable::face -linespace]
@@ -8012,7 +8167,12 @@ proc ::QuickTable::Show {w width height {where right} {modal 0}} {
     set minx [Min $sx [expr {[Max [winfo reqwidth $w.top] [winfo reqwidth $w.bar]]+12}]]
     set miny [Min $sy [expr {[winfo reqheight $w.top]+[winfo reqheight $w.bar]+8*$line}]]
     set dx [Min $sx [Max $minx [expr {$width*$em}]]]
-    set dy [Min $sy [Max $miny [expr {$height*$line}]]]
+    if {$height eq "requested"} {
+        set dy [winfo reqheight $w]
+    } else {
+        set dy [expr {$height*$line}]
+    }
+    set dy [Min $sy [Max $miny $dy]]
     set x [expr {$l+($r-$l-$dx)/2}]
     set y [expr {$t+($b-$t-$dy)/2-$line}]
     if {$where eq "right"} {
@@ -8021,7 +8181,7 @@ proc ::QuickTable::Show {w width height {where right} {modal 0}} {
     }
     wm minsize $w $minx $miny
     wm geometry $w [format "%dx%d+%d+%d" $dx $dy $x $y]
-    Reveal $w $modal
+    Reveal $w $modal $kind
 }
 proc ::QuickTable::Reveal {w modal {kind navigator}} {
     # The native helper validates the final Tk frame and its mapped title.
@@ -9031,7 +9191,7 @@ proc ::QuickFindKey::Start {{state ""}} {
         fileevent $pipe readable [list ::QuickFindKey::Read $pipe $serial]
     } why]} {
         Close
-        catch {::QuickToolbar::Trace "Find unavailable: $why"}
+        catch {::QuickToolbar::Trace "Find unavailable: $why" {WARN find unavailable}}
         return 0
     }
     return 1
@@ -9046,12 +9206,12 @@ proc ::QuickFindKey::Read {p generation} {
         if {$line eq "find-priority-ready"} {
             catch {::QuickToolbar::Trace "Find priority ready"}
         } elseif {$line eq "find-unavailable"} {
-            catch {::QuickToolbar::Trace "Find priority unavailable, native handling retained"}
+            catch {::QuickToolbar::Trace "Find priority unavailable, native handling retained" {WARN find priority unavailable}}
         } elseif {[regexp {^find-owned ([1-9][0-9]{9})$} $line _ seconds]} {
             # Already consumed. Do not wait for a native action that cannot arrive.
             Dispatch $generation $seconds 1
         } elseif {$line eq "find-ready"} {
-            catch {::QuickToolbar::Trace "Legacy Find relay only; check EXE version"}
+            catch {::QuickToolbar::Trace "Legacy Find relay only; check EXE version" {WARN legacy find helper}}
         } elseif {[regexp {^find ([1-9][0-9]{9})$} $line _ seconds] && $pending eq ""} {
             # Give the native callback priority. A delayed event must never
             # start a second search or take focus back from a typing user.
@@ -9078,7 +9238,7 @@ proc ::QuickFindKey::Dispatch {generation seconds {owned 0}} {
     set w $::QuickParts::w
     if {[winfo exists $w.top.input.text]} {
         after idle [list ::QuickFindKey::Visible $w [winfo id $w]]
-    } else {catch {::QuickToolbar::Trace "Find editor did not open"}}
+    } else {catch {::QuickToolbar::Trace "Find editor did not open" {ERROR find dialog unavailable}}}
 }
 proc ::QuickFindKey::Visible {w id} {
     if {[winfo exists $w] && [winfo id $w] eq $id} {
@@ -9228,14 +9388,61 @@ proc ::NetReview::Groups {flat} {
     if {![llength $groups]} {error "\u6CA1\u6709\u53EF\u6838\u5B9E\u7684\u7F51\u7EDC\u5B9E\u4F8B\u3002"}
     return $groups
 }
+# A placement belongs to a schematic page, independently of connectivity.
+# Keep buses and unassigned names in this check without counting them as pins.
+proc ::NetReview::PageSymbols {page} {
+    return [::QuickToolsDbo::Objects $page NewOffPageConnectorsIter NextOffPageConnector delete_DboPageOffPageConnectorsIter]
+}
+proc ::NetReview::DuplicateGroups {symbols} {
+    foreach c $symbols {
+        foreach {type page id rawName} $c break
+        set name [string toupper [string trim $rawName]]
+        if {$name eq "" || $id eq "" || $id eq "0"} {continue}
+        set identity [list $page $id]
+        if {[info exists seen($identity)]} {continue}
+        set seen($identity) 1
+        set key [list $page $name]
+        lappend groups($key) $c
+    }
+    set result {}
+    foreach key [array names groups] {
+        if {[llength $groups($key)]>1} {
+            lappend result [lsort -dictionary -index 2 $groups($key)]
+        }
+    }
+    return $result
+}
+proc ::NetReview::DuplicateIssues {symbols} {
+    set rows {}
+    foreach members [DuplicateGroups $symbols] {
+        set n [llength $members]; set i 0
+        foreach c $members {
+            set fields [list "\u540C\u9875\u91CD\u540D" [lindex $c 3] "\u2014" [lindex $c 1 1] "" "" "\u540C\u540D\u7B26\u53F7 [incr i]/$n"]
+            lappend rows [list duplicate $fields $c $members]
+        }
+    }
+    return $rows
+}
+proc ::NetReview::CheckDuplicates {owner target members} {
+    set page [lindex [::QuickParts::Current $owner] 1]
+    foreach pair [::QuickParts::Pages $page all] {
+        if {[lindex $pair 0] ne [lindex $target 1]} {continue}
+        set p [lindex $pair 1]; set symbols {}
+        foreach obj [PageSymbols $p] {lappend symbols [Connector $p $obj]}
+        if {[lsearch -exact [DuplicateGroups $symbols] $members]>=0 && [lsearch -exact $members $target]>=0} {return}
+        break
+    }
+    error "\u540C\u9875\u8DE8\u9875\u7B26\u5DF2\u6539\u53D8\uFF0C\u8BF7\u91CD\u65B0\u68C0\u67E5\u3002"
+}
 proc ::NetReview::Index {page cacheName} {
     upvar 1 $cacheName cache
-    set cache(bus) 0; set cache(off) {}
+    set cache(bus) 0; set cache(off) {}; set cache(symbols) {}
     foreach pair [::QuickParts::Pages $page all] {
         set p [lindex $pair 1]
         ::QuickNetData::Page $p cache 1
-        foreach obj [::QuickToolsDbo::Objects $p NewOffPageConnectorsIter NextOffPageConnector delete_DboPageOffPageConnectorsIter] {
+        foreach obj [PageSymbols $p] {
             set c [Connector $p $obj]
+            lappend cache(symbols) $c
             set net [::QuickNetData::Optional $obj GetNet]
             if {![::QuickToolsDbo::Null $net]} {
                 if {[info exists ::DboBaseObject_NET_BUS] && [DboBaseObject_GetObjectType $net]==$::DboBaseObject_NET_BUS} {
@@ -9328,11 +9535,11 @@ proc ::NetReview::Analyze {net} {
     } elseif {[Single $net]} {
         set label "\u5355\u5F15\u811A"
         if {$global} {set label "\u5168\u5C40\u5355\u5F15\u811A"}
-        set detail "\u6574\u4E2A\u7269\u7406\u7F51\u7EDC\u53EA\u8FDE\u63A5 1 \u4E2A\u5668\u4EF6\u5F15\u811A\uFF0C\u8BF7\u786E\u8BA4\u662F\u5426\u6709\u610F\u4FDD\u7559\u3002"
-        if {[lindex $pins 0 4 0] eq "object"} {append detail " \u7F3A\u5C11\u5F15\u811A\u53F7\uFF0C\u6309\u5F15\u811A\u5BF9\u8C61\u6838\u5BF9\u3002"}
+        set detail "\u4EC5\u63A5 1 \u4E2A\u5F15\u811A"
+        if {[lindex $pins 0 4 0] eq "object"} {append detail "\uFF08\u672A\u7F16\u53F7\uFF09"}
         lappend issues [Record single $label $net $detail [lindex $pins 0]]
     } elseif {[llength $pins]==1 && [lindex $pins 0 3]} {
-        lappend issues [Record nc "\u6709\u4E0D\u8FDE\u63A5\u6807\u8BB0" $net "\u552F\u4E00\u5F15\u811A\u6807\u8BB0\u4E86 No Connect\uFF0C\u5355\u72EC\u5217\u51FA\u4F9B\u6838\u5BF9\u3002" [lindex $pins 0]]
+        lappend issues [Record nc "\u4E0D\u8FDE\u63A5" $net "\u552F\u4E00\u5F15\u811A\u6807\u6709 NC" [lindex $pins 0]]
     } elseif {[llength $pins]>1} {
         set functional {}; set test {}
         foreach p $pins {
@@ -9341,14 +9548,14 @@ proc ::NetReview::Analyze {net} {
         if {[llength $test] && [llength $functional]<=1} {
             set p [lindex $functional 0]
             if {![llength $p]} {set p [lindex $test 0]}
-            lappend issues [Record test "\u6D4B\u8BD5\u70B9" $net "\u542B [llength $test] \u4E2A\u6D4B\u8BD5\u70B9\u5F15\u811A\uFF0C\u5176\u4ED6\u5668\u4EF6\u5F15\u811A [llength $functional] \u4E2A\u3002\u8BF7\u6838\u5BF9\u7528\u9014\u3002" $p]
+            lappend issues [Record test "\u6D4B\u8BD5\u70B9" $net "\u6D4B\u8BD5\u70B9 [llength $test]\uFF0C\u5176\u4ED6\u5F15\u811A [llength $functional]" $p]
         }
     } elseif {[llength $off]} {
-        lappend issues [Record empty "\u65E0\u5668\u4EF6\u5F15\u811A" $net "\u6709\u8DE8\u9875\u7B26\uFF0C\u672A\u53D1\u73B0\u5668\u4EF6\u5F15\u811A\u3002" {} [lindex $off 0]]
+        lappend issues [Record empty "\u65E0\u5F15\u811A" $net "\u8DE8\u9875\u7B26\u672A\u63A5\u5F15\u811A" {} [lindex $off 0]]
     }
     foreach c $off {set pages([lindex $c 1]) 1}
     if {[llength $off] && [array size pages]==1 && ![llength $notes]} {
-        lappend issues [Record cross "\u8DE8\u9875\u5F85\u6838" $net "\u8DE8\u9875\u7B26\u4EC5\u89C1\u4E8E\u4E00\u4E2A\u9875\u9762\u3002\u5168\u5C40\u8FDE\u63A5\u6216\u9884\u7559\u63A5\u53E3\u4E5F\u53EF\u80FD\u51FA\u73B0\u6B64\u60C5\u51B5\u3002" {} [lindex $off 0]]
+        lappend issues [Record cross "\u8DE8\u9875\u5F85\u6838" $net "\u4EC5\u672C\u9875\u6709\u8DE8\u9875\u7B26" {} [lindex $off 0]]
     }
     return $issues
 }
@@ -9387,7 +9594,7 @@ proc ::NetReview::Spelling {nets} {
             if {$other ne ""} {break}
         }
         if {$other ne ""} {
-            lappend issues [Record name "\u8FD1\u4F3C\u7F51\u540D" $net "\u4E0E $other \u62FC\u5199\u63A5\u8FD1\u3002\u8BF7\u6838\u5BF9\u540D\u79F0\uFF0C\u8FDE\u63A5\u6570\u6309\u5404\u81EA\u7684\u7269\u7406\u7F51\u7EDC\u8BA1\u7B97\u3002" [Candidate $net]]
+            lappend issues [Record name "\u8FD1\u4F3C\u7F51\u540D" $net "\u8FD1\u4F3C $other" [Candidate $net]]
         }
     }
     return $issues
@@ -9413,12 +9620,13 @@ proc ::NetReview::Collect {owner} {
         if {[info exists accounted($c)]} {continue}
         incr unresolved
         set empty [list "" [lindex $c 3] 0 {} [list $c] {}]
-        lappend issues [Record orphan "\u8DE8\u9875\u672A\u5F52\u5C5E" $empty "\u672A\u5728\u7269\u7406\u7F51\u7EDC\u4E2D\u627E\u5230\u8BE5\u7B26\u53F7\uFF0C\u8BF7\u6838\u5BF9\u8FDE\u63A5\u70B9\u548C\u7F51\u7EDC\u7C7B\u578B\u3002" {} $c]
+        lappend issues [Record orphan "\u672A\u5F52\u5C5E" $empty "\u672A\u5339\u914D\u7269\u7406\u7F51\u7EDC" {} $c]
     }
     if {!$read} {
         incr unresolved
         lappend issues [Record incomplete "\u672A\u8BFB\u5230\u5F15\u811A" [list "" "" 0 {} {} {}] "\u672A\u53D1\u73B0\u53EF\u6838\u5B9E\u7684\u7269\u7406\u7AEF\u70B9\u3002\u8BF7\u68C0\u67E5\u8BBE\u8BA1\u8FDE\u63A5\u548C Capture \u8FD4\u56DE\u72B6\u6001\u3002"]
     }
+    foreach issue [DuplicateIssues $cache(symbols)] {lappend issues $issue}
     foreach issue [Spelling $all] {lappend issues $issue}
     if {[lindex [::QuickParts::Current $owner] 1] ne $page} {error "\u6D3B\u52A8\u9875\u5DF2\u66F4\u6539\uFF0C\u8BF7\u91CD\u65B0\u68C0\u67E5\u3002"}
     return [list $count [lsort -dictionary -index 1 $issues] $unresolved $cache(bus)]
@@ -9446,7 +9654,11 @@ proc ::NetReview::CheckProof {owner snapshot} {
 proc ::NetReview::Locate {owner item} {
     foreach {kind fields target snapshot} $item break
     if {![llength $target]} {error "\u672A\u53D6\u5F97\u53EF\u9009\u4E2D\u7684\u9875\u9762\u5BF9\u8C61\uFF0C\u8BF7\u6309\u7F51\u7EDC\u540D\u6838\u5BF9\u3002"}
-    CheckProof $owner $snapshot
+    if {$kind eq "duplicate"} {
+        CheckDuplicates $owner $target $snapshot
+    } else {
+        CheckProof $owner $snapshot
+    }
     foreach {type key id ref no} $target break
     if {$type eq "part"} {
         set msg [::QuickParts::SelectRows $owner [list [list $key $id $ref]]]
@@ -9467,12 +9679,16 @@ proc ::NetReview::Locate {owner item} {
         error $reason
     }
     catch {ZoomSelection}
-    return "\u5DF2\u5B9A\u4F4D\u5230 [lindex $key 1] \u7684\u8DE8\u9875\u7B26 $ref\u3002"
+    set message "\u5DF2\u5B9A\u4F4D\u5230 [lindex $key 1] \u7684\u8DE8\u9875\u7B26 $ref"
+    if {$kind eq "duplicate"} {append message " \u00B7 [lindex $fields end]"}
+    return $message
 }
 proc ::NetReview::Refresh {args} {
     variable w; variable issues; variable visible; variable ignored
     variable mode; variable text; variable count; variable unverified
     if {![winfo exists $w.table]} {return}
+    variable pressed
+    set pressed -1
     set visible {}; set cells {}; set n -1
     set query [string tolower [string trim $text]]
     foreach item $issues {
@@ -9485,12 +9701,16 @@ proc ::NetReview::Refresh {args} {
         lappend visible $n
         lappend cells $fields
     }
-    $w.top.summary configure -text "\u68C0\u67E5 $count \u4E2A\u7269\u7406\u7F51\u7EDC \u00B7 \u663E\u793A [llength $cells] / [llength $issues] \u9879 \u00B7 \u672A\u6838\u5B9E $unverified \u00B7 \u5DF2\u5FFD\u7565 [array size ignored] \u00B7 \u603B\u7EBF\u8DE8\u9875\u7B26 $::NetReview::buses"
+    set summary "\u7269\u7406\u7F51\u7EDC $count \u00B7 \u663E\u793A [llength $cells] / [llength $issues] \u9879"
+    if {$unverified} {append summary " \u00B7 \u672A\u6838\u5B9E $unverified"}
+    if {[array size ignored]} {append summary " \u00B7 \u5DF2\u5FFD\u7565 [array size ignored]"}
+    if {$::NetReview::buses} {append summary " \u00B7 \u603B\u7EBF\u8DE8\u9875\u7B26 $::NetReview::buses"}
+    $w.top.summary configure -text $summary
     $w.bar.restore configure -state [expr {[array size ignored] ? "normal" : "disabled"}]
     foreach b {hide export} {$w.bar.$b configure -state [expr {[llength $cells] ? "normal" : "disabled"}]}
     ::QuickTable::SetRows $w.table $cells
     if {![llength $cells]} {
-        ::QuickTable::Status $w "\u5F53\u524D\u6761\u4EF6\u4E0B\u6CA1\u6709\u53EF\u663E\u793A\u7684\u9879\u76EE\u3002\u68C0\u67E5\u4EC5\u4F9B\u590D\u6838\uFF0C\u4ECD\u9700\u6267\u884C\u6B63\u5F0F DRC\u3002"
+        ::QuickTable::Status $w "\u5F53\u524D\u65E0\u5339\u914D\u9879\uFF0C\u4ECD\u9700\u6267\u884C DRC\u3002"
     }
 }
 proc ::NetReview::At {i} {
@@ -9503,12 +9723,34 @@ proc ::NetReview::Detail {i} {
     set fields [lindex [At $i] 1]
     ::QuickTable::Status $w "[lindex $fields 1]   \u00B7   [lindex $fields end]"
 }
+# Keep the first press's selection when a partially visible row scrolls.
+# Reuse already painted rows, including when the detail callback is active.
+proc ::NetReview::Click {y open} {
+    variable w; variable busy; variable pressed
+    if {$busy} {return}
+    set table $w.table
+    if {$open} {
+        if {[info exists pressed] && $pressed >= 0 && $pressed == [::QuickTable::Index $table]} {
+            set pressed -1
+            ::QuickTable::Activate $table
+        }
+        return
+    }
+    set pressed -1
+    set i [expr {$::QuickTable::data($table,top)+$y/$::QuickTable::data($table,line)}]
+    if {$y < 0 || ![llength [At $i]]} {return}
+    focus $table.body
+    set pressed $i
+    if {$i == [::QuickTable::Index $table]} {Detail $i} else {::QuickTable::Select $table $i}
+}
 proc ::NetReview::Jump {i} {
     variable w; variable token; variable busy
-    if {$busy} {return}
+    if {$busy || ![llength [set item [At $i]]]} {return}
+    set windowId [winfo id $w]
     set busy 1
-    set failed [catch {Locate $token [At $i]} message]
+    set failed [catch {Locate $token $item} message]
     set busy 0
+    if {![winfo exists $w] || [winfo id $w] ne $windowId} {return}
     ::QuickTable::Status $w $message $failed
     ::QuickTable::KeepVisible $w
 }
@@ -9569,29 +9811,38 @@ proc ::NetReview::Build {} {
     ::QuickTable::Window $w "\u5168\u8BBE\u8BA1\u7F51\u7EDC\u68C0\u67E5 \u00B7 \u53EA\u8BFB"
     set token $current
     set t $w.top
+    $t configure -padx 9 -pady 5
+    $w.bar configure -padx 6 -pady 4
+    $w.status configure -padx 9 -pady 3
     frame $t.head -bg white
     pack $t.head -fill x
     pack [::QuickTable::Button $t.head.scan "\u91CD\u65B0\u68C0\u67E5" ::NetReview::Scan 1] -side right
-    pack [::QuickTable::Label $t.head.label "\u7F51\u7EDC\u68C0\u67E5" 1] -side left
-    pack [::QuickTable::Label $t.head.search "\u641C\u7D22"] -side left -padx {16 5}
+    pack [::QuickTable::Label $t.head.search "\u641C\u7D22"] -side left -padx {1 6}
     entry $t.head.query -textvariable ::NetReview::text -font $::QuickTable::face -width 14 -relief flat \
         -highlightthickness 1 -highlightcolor #155aa9 -highlightbackground #bcd2e6
     pack $t.head.query -side left -expand 1 -fill x -padx {0 10} -ipady 3
     frame $t.kinds -bg white
-    pack $t.kinds -fill x -pady 7
+    pack $t.kinds -fill x -pady 4
     set i 0
-    foreach {key label} [list all "\u5168\u90E8" single "\u5355\u5F15\u811A" test "\u6D4B\u8BD5\u70B9" {cross empty orphan} "\u8DE8\u9875" name "\u8FD1\u4F3C\u7F51\u540D" {incomplete orphan} "\u672A\u6838\u5B9E" nc "\u4E0D\u8FDE\u63A5"] {
+    foreach {key label} [list all "\u5168\u90E8" single "\u5355\u5F15\u811A" test "\u6D4B\u8BD5\u70B9" {cross empty orphan duplicate} "\u8DE8\u9875" name "\u8FD1\u4F3C\u7F51\u540D" {incomplete orphan} "\u672A\u6838\u5B9E" nc "\u4E0D\u8FDE\u63A5" duplicate "\u540C\u9875\u91CD\u540D"] {
         radiobutton $t.kinds.k$i -text $label -variable ::NetReview::mode -value $key -indicatoron 0 \
             -relief flat -bd 0 -font $::QuickTable::face -bg #f1f5fa -fg #15395e -selectcolor #cfe6ff \
-            -padx 9 -pady 4 -cursor hand2 -command ::NetReview::Refresh
+            -padx 7 -pady 2 -cursor hand2 -command ::NetReview::Refresh
         pack $t.kinds.k$i -side left -padx 1
         incr i
     }
     pack [::QuickTable::Label $t.summary "" 1] -fill x
-    set cols [list [list "\u7C7B\u578B" 14] [list "\u7F51\u7EDC" 18 2] [list "\u5F15\u811A\u6570" 8] [list "\u9875\u9762" 13 1] \
-        [list "\u4F4D\u53F7" 10] [list "\u5F15\u811A" 7] [list "\u6838\u5BF9\u8BF4\u660E" 20 3]]
+    set cols [list [list "\u7C7B\u578B" 11] [list "\u7F51\u7EDC" 16 3] [list "\u5F15\u811A\u6570" 8] [list "\u9875\u9762" 11 2] \
+        [list "\u4F4D\u53F7" 8] [list "\u5F15\u811A" 6] [list "\u6838\u5BF9\u8BF4\u660E" 17 1]]
     ::QuickTable::Create $w.table $cols ::NetReview::Jump ::NetReview::Detail
-    pack $w.table -fill both -expand 1 -padx 12
+    set ::QuickTable::data($w.table,line) [expr {[font metrics $::QuickTable::face -linespace]+6}]
+    $w.table.head configure -height $::QuickTable::data($w.table,line)
+    # Size the initial panel for six full rows at the actual Tk font scale.
+    $w.table.body configure -height [expr {6*$::QuickTable::data($w.table,line)}]
+    grid remove $w.table.x
+    bind $w.table.body <Button-1> {::NetReview::Click %y 0}
+    bind $w.table.body <Double-Button-1> {::NetReview::Click %y 1}
+    pack $w.table -fill both -expand 1 -padx 8
     pack [::QuickTable::Button $w.bar.jump "\u5B9A\u4F4D" [list ::QuickTable::Activate $w.table] 1] -side left -padx 3
     pack [::QuickTable::Button $w.bar.hide "\u672C\u6B21\u5FFD\u7565" {::NetReview::Ignore 0}] -side left -padx 3
     pack [::QuickTable::Button $w.bar.restore "\u6062\u590D\u5168\u90E8" {::NetReview::Ignore 1}] -side left -padx 3
@@ -9599,7 +9850,8 @@ proc ::NetReview::Build {} {
     bind $w <Control-f> [list focus $t.head.query]
     bind $w <Destroy> +[list ::NetReview::Dispose %W]
     trace add variable ::NetReview::text write ::NetReview::Refresh
-    ::QuickTable::Show $w 105 30
+    foreach b [concat [winfo children $w.bar] [list $t.head.scan]] {$b configure -padx 7 -pady 2}
+    ::QuickTable::Show $w 84 requested right 0 netreview
     Scan
 }
 proc ::NetReview::Open {args} {
@@ -10831,6 +11083,104 @@ proc ::QuickBom::Open {args} {
 # END MODULE: 23 READ-ONLY BOM COMPARISON
 
 # ============================================================================
-# 24 INITIALIZATION - keep this after ALL module definitions.
+# BEGIN MODULE: 24 DIAGNOSTIC LOGGING AND RETENTION
+# Development source: src/OrCADQuickLog.tcl
+# ============================================================================
+# Capture 16.6 / 17.4 share the explicit opt-in. Do not include it in profile
+# import/export. Neither diagnostics nor maintenance may interrupt design work.
+namespace eval ::QuickLog {
+    variable Helper [file normalize [file join $::OrCADQuickTools::ScriptDirectory OrCADWheelZoom.exe]]
+    if {![info exists Scheduled]} {variable Scheduled 0}
+}
+proc ::QuickLog::Preference {} {
+    if {![info exists ::env(LOCALAPPDATA)] || [file pathtype $::env(LOCALAPPDATA)] ne "absolute"} {return ""}
+    return [::OrCADQuickTools::PreferencePath debug-logging.enabled]
+}
+proc ::QuickLog::Debug {} {
+    if {[catch {
+        set file [Preference]
+        expr {[file isfile $file] && [file size $file] == 1 && [::QuickPreferences::Read $file] eq "1"}
+    } enabled]} {return 0}
+    return $enabled
+}
+proc ::QuickLog::Toggle {} {
+    set next [expr {![Debug]}]
+    if {[catch {::QuickPreferences::Write [Preference] $next}] || [Debug] != $next} {
+        error "\u65E0\u6CD5\u4FDD\u5B58\u8C03\u8BD5\u65E5\u5FD7\u8BBE\u7F6E\uFF0C\u8BF7\u68C0\u67E5\u672C\u673A\u914D\u7F6E\u76EE\u5F55\u7684\u5199\u5165\u6743\u9650\u3002"
+    }
+    return $next
+}
+
+# Keep this set in sync with QuickDiagnostics.Current. Five Tcl and three
+# native files at 512 KiB leave 1 MiB for retained logs of earlier versions.
+# The third argument is a fixed event code only, never the original error.
+proc ::QuickLog::Write {path detail {safe ""}} {
+    set channel ""
+    set failed [catch {
+        if {![Debug]} {
+            if {![regexp {^(WARN|ERROR) [a-zA-Z0-9 ._-]+$} $safe]} {return 0}
+            set detail $safe
+        }
+        set name [file tail $path]
+        if {[lsearch -exact {OrCADWheelZoom-controller.log OrCADQuickTools-Toolbar.log OrCADOffPageToggle.log OrCADSignalsNavigation.log OrCADPinNetExport.log} $name] < 0 ||
+            $path ne [::OrCADQuickTools::TempPath $name]} {return 0}
+        if {[string length $detail] > 32768} {set detail "[string range $detail 0 32767] ..."}
+        set now [clock seconds]
+        set bytes [encoding convertto utf-8 "[clock format $now -format {%Y-%m-%dT%H:%M:%S}] $detail\r\n"]
+        if {[file exists $path] && [file type $path] ne "file"} {return 0}
+        # Check and write through the same handle. Never append to a new
+        # file after a concurrent cleanup, or extend beyond the checked end.
+        set channel [open $path {RDWR CREAT}]
+        fconfigure $channel -translation binary
+        set prefix [read $channel 17]
+        seek $channel 0 end
+        set size [tell $channel]
+        if {$size && ($size + [string length $bytes] > 524288 || [file mtime $path] <= $now-604800 ||
+            ![regexp {^# OQT ([1-9][0-9]{9})\n} $prefix -> created] ||
+            $created <= $now-604800 || $created > $now+60)} {
+            # Tcl 8.4 does not have chan truncate.
+            close $channel
+            set channel [open $path w]
+            fconfigure $channel -translation binary
+            set size 0
+        }
+        if {!$size} {puts -nonewline $channel "# OQT $now\n"}
+        puts -nonewline $channel $bytes
+        close $channel
+        set channel ""
+    }]
+    if {$channel ne ""} {catch {close $channel}}
+    return [expr {!$failed}]
+}
+
+# The EXE owns the exact allow-list, PID checks and size/age policy. No TEMP
+# scan in Capture's UI thread, even when mouse navigation is disabled.
+proc ::QuickLog::Initialize {} {
+    variable Scheduled
+    if {!$Scheduled && [::QuickUpdate::CaptureHost]} {
+        set Scheduled 1
+        after idle ::QuickLog::Maintain
+    }
+}
+proc ::QuickLog::Maintain {} {
+    variable Helper
+    if {[catch {exec $Helper --logs-clean < NUL >& NUL &}]} {
+        catch {puts "\u5FEB\u6377\u5DE5\u5177\u65E0\u6CD5\u542F\u52A8\u65E5\u5FD7\u6E05\u7406\uFF0C\u8BF7\u68C0\u67E5\u914D\u5957 EXE\u3002"}
+    }
+}
+proc ::QuickLog::Clear {} {
+    variable Helper
+    if {[catch {exec $Helper --logs-clear} result] ||
+        ![regexp {^OQT-LOGS ([0-9]+) ([0-9]+)$} [string trim $result] -> removed skipped]} {
+        error "\u65E5\u5FD7\u6E05\u7406\u672A\u5B8C\u6210\uFF0C\u8BF7\u68C0\u67E5\u4E34\u65F6\u76EE\u5F55\u6743\u9650\u548C\u914D\u5957 EXE \u7248\u672C\u3002"
+    }
+    if {$skipped} {return "\u5DF2\u6E05\u7406 $removed \u4E2A\u65E5\u5FD7\u6587\u4EF6\uFF0C\u8DF3\u8FC7 $skipped \u4E2A\u5360\u7528\u6216\u53D7\u4FDD\u62A4\u7684\u6587\u4EF6\u3002"}
+    if {!$removed} {return "\u6682\u65E0\u53EF\u6E05\u7406\u7684\u5FEB\u6377\u5DE5\u5177\u65E5\u5FD7\u3002"}
+    return "\u5DF2\u6E05\u7406 $removed \u4E2A\u5FEB\u6377\u5DE5\u5177\u65E5\u5FD7\u6587\u4EF6\u3002"
+}
+# END MODULE: 24 DIAGNOSTIC LOGGING AND RETENTION
+
+# ============================================================================
+# 25 INITIALIZATION - keep this after ALL module definitions.
 # ============================================================================
 ::OrCADQuickTools::Initialize

@@ -721,7 +721,7 @@ proc ::QuickFindKey::Start {{state ""}} {
         fileevent $pipe readable [list ::QuickFindKey::Read $pipe $serial]
     } why]} {
         Close
-        catch {::QuickToolbar::Trace "Find unavailable: $why"}
+        catch {::QuickToolbar::Trace "Find unavailable: $why" {WARN find unavailable}}
         return 0
     }
     return 1
@@ -736,12 +736,12 @@ proc ::QuickFindKey::Read {p generation} {
         if {$line eq "find-priority-ready"} {
             catch {::QuickToolbar::Trace "Find priority ready"}
         } elseif {$line eq "find-unavailable"} {
-            catch {::QuickToolbar::Trace "Find priority unavailable, native handling retained"}
+            catch {::QuickToolbar::Trace "Find priority unavailable, native handling retained" {WARN find priority unavailable}}
         } elseif {[regexp {^find-owned ([1-9][0-9]{9})$} $line _ seconds]} {
             # Already consumed. Do not wait for a native action that cannot arrive.
             Dispatch $generation $seconds 1
         } elseif {$line eq "find-ready"} {
-            catch {::QuickToolbar::Trace "Legacy Find relay only; check EXE version"}
+            catch {::QuickToolbar::Trace "Legacy Find relay only; check EXE version" {WARN legacy find helper}}
         } elseif {[regexp {^find ([1-9][0-9]{9})$} $line _ seconds] && $pending eq ""} {
             # Give the native callback priority. A delayed event must never
             # start a second search or take focus back from a typing user.
@@ -768,7 +768,7 @@ proc ::QuickFindKey::Dispatch {generation seconds {owned 0}} {
     set w $::QuickParts::w
     if {[winfo exists $w.top.input.text]} {
         after idle [list ::QuickFindKey::Visible $w [winfo id $w]]
-    } else {catch {::QuickToolbar::Trace "Find editor did not open"}}
+    } else {catch {::QuickToolbar::Trace "Find editor did not open" {ERROR find dialog unavailable}}}
 }
 proc ::QuickFindKey::Visible {w id} {
     if {[winfo exists $w] && [winfo id $w] eq $id} {

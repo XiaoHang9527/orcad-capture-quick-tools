@@ -26,7 +26,8 @@ $guideAssets = @('docs/images/shortcuts.png', 'docs/images/settings.png', 'docs/
 $modules = @(& $bundleBuilder -ListModules)
 $sourceNames = $modules + $guideAssets + @(
     'OrCADQuickTools.tcl',
-    'OrCADWheelZoom.cs', 'QuickBomReader.cs', 'QuickUpdate.cs', 'OrCADWheelZoom.manifest',
+    'OrCADWheelZoom.cs', 'QuickDiagnostics.cs', 'QuickBomReader.cs', 'QuickUpdate.cs', 'OrCADWheelZoom.manifest',
+    'test_quick_log.tcl', 'test_quick_diagnostics.cs',
     'QuickBaselines.cs', 'QuickUpgrade.cs', 'QuickInstall.cs', 'UpgradeDialog.cs', 'sign_update.ps1',
     'test_online_upgrade.ps1', 'test_online_upgrade.cs', 'test_quick_install.cs', 'test_upgrade_dialog.cs',
     'build_tcl_bundle.ps1', 'build_wheel_zoom.ps1', 'build_toolbar_icons.cjs', 'package_release.ps1',

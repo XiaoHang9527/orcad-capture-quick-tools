@@ -126,6 +126,7 @@ check {[winfo height $w]<360 && [llength [grid slaves $w -column 1]]>0} "Small w
 check {[::QuickPalette::Geometry {-1920 -200 0 880} 34 495] eq "+-124+92"} "Negative monitor offset"
 ::QuickPalette::StartDrag [winfo rootx $w] [winfo rooty $w]
 ::QuickPalette::Move -10 50
+set ::QuickPalette::Drag {}
 update idletasks
 check {[winfo rootx $w]==0 && [winfo rooty $w]==50} "Dragging escaped"
 puts "PASS: compact layout, negative monitor and drag"
@@ -167,5 +168,104 @@ after 550 {set ::done 3}
 vwait done
 check {$attempts==2 && [::QuickPalette::Visible] && $loads==1} "Delayed Tk startup failed"
 puts "PASS: transient Tk initialization error recovers without repeated registration"
+
+# Multi-monitor and frame-move following: preserve window identity when layout
+# spec matches, preserve user drag offset (right and left anchors), rebuild on
+# height threshold crossing, respect active drag, refresh stale Bounds on drag,
+# and coalesce queued watcher channel updates cleanly.
+set ::QuickPalette::Offset {}
+set ::QuickPalette::WatchPipe ""
+set area {0 0 1000 720}
+::QuickPalette::Hide
+::QuickPalette::Show $area
+update idletasks
+set beforeId [winfo id $w]
+set width [winfo width $w]
+set height [winfo height $w]
+::QuickPalette::Hover navigate
+after 400 {set ::done 5}
+vwait done
+check {[winfo exists $w.tip]} "Tooltip missing before relocate"
+::QuickPalette::Relocate {1200 100 2200 820}
+update idletasks
+check {[winfo id $w] eq $beforeId && ![winfo exists $w.tip] && $::QuickPalette::Area eq {1200 100 2200 820}} "Relocate recreated window or kept tip"
+check {[winfo rootx $w]==[expr {2200-90-$width}] && [winfo rooty $w]==[expr {100+(720-$height)/2}]} "Default right offset not followed"
+::QuickPalette::Relocate {-1920 0 -920 720}
+update idletasks
+check {[winfo id $w] eq $beforeId && [winfo rootx $w]==[expr {-920-90-$width}]} "Negative monitor relocate failed"
+check {[::QuickPalette::Geometry {-1920 0 -920 720} $width $height {right 30 80}] eq "+[expr {-920-$width-30}]+80"} "Right anchor geometry"
+check {[::QuickPalette::Geometry {-1920 0 -920 720} $width $height {left 25 60}] eq "+-1895+60"} "Left anchor geometry"
+check {[::QuickPalette::Geometry {0 0 120 120} 200 400 {right 30 80}] eq "+0+0"} "Oversized clamp failed"
+
+# Drag to right side and verify right-anchored offset follows resized frame.
+set area {0 0 1000 720}
+::QuickPalette::Relocate $area
+update idletasks
+set sx [winfo rootx $w]
+set sy [winfo rooty $w]
+::QuickPalette::StartDrag $sx $sy
+::QuickPalette::Move [expr {1000-$width-24}] 96
+set ::QuickPalette::Drag {}
+update idletasks
+check {[lindex $::QuickPalette::Offset 0] eq "right" && [lindex $::QuickPalette::Offset 1]==24 && [lindex $::QuickPalette::Offset 2]==96} "Right drag offset not saved"
+set area {200 50 1400 770}
+::QuickPalette::Relocate $area
+update idletasks
+check {[winfo id $w] eq $beforeId && [winfo rootx $w]==[expr {1400-$width-24}] && [winfo rooty $w]==146} "Right anchor did not follow resize"
+
+# Drag to left side and verify left-anchored offset follows to another screen.
+::QuickPalette::StartDrag [winfo rootx $w] [winfo rooty $w]
+::QuickPalette::Move 232 130
+set ::QuickPalette::Drag {}
+update idletasks
+check {[lindex $::QuickPalette::Offset 0] eq "left" && [lindex $::QuickPalette::Offset 1]==32 && [lindex $::QuickPalette::Offset 2]==80} "Left drag offset not saved"
+set area {100 40 1300 760}
+::QuickPalette::Relocate $area
+update idletasks
+check {[winfo id $w] eq $beforeId && [winfo rootx $w]==132 && [winfo rooty $w]==120} "Left anchor did not follow"
+
+# Active drag suppresses jump while still updating Area; invalid/hidden ignored.
+set savedX [winfo rootx $w]
+set ::QuickPalette::Drag {0 0}
+::QuickPalette::Relocate {300 80 1300 800}
+update idletasks
+check {$::QuickPalette::Area eq {300 80 1300 800} && [winfo rootx $w]==$savedX} "Relocate jumped during active drag"
+set ::QuickPalette::Drag {}
+::QuickPalette::Relocate {0 0 100 100}
+check {$::QuickPalette::Area eq {300 80 1300 800}} "Undersized relocate accepted"
+
+# Height threshold crossing rebuilds into compact multi-column layout.
+::QuickPalette::Relocate {300 80 1100 440}
+update idletasks
+check {[::QuickPalette::Visible] && $::QuickPalette::Area eq {300 80 1100 440} && [llength [grid slaves $w -column 1]]>0 && [winfo height $w]<360} "Compact rebuild on shorter monitor failed"
+
+# StartDrag refreshes stale Area from Bounds when no live watcher is running.
+set area {500 100 1300 820}
+::QuickPalette::StartDrag [winfo rootx $w] [winfo rooty $w]
+check {$::QuickPalette::Area eq $area} "StartDrag did not refresh stale Area"
+set ::QuickPalette::Drag {}
+
+# Hidden palette ignores Relocate.
+::QuickPalette::Hide
+::QuickPalette::Relocate {0 0 1000 720}
+check {![::QuickPalette::Visible] && $::QuickPalette::Area eq $area} "Hidden palette reacted to Relocate"
+
+# WatchRead coalesces multiple queued area updates and stops cleanly on EOF.
+::QuickPalette::Show {0 0 1000 720}
+update idletasks
+set ::QuickPalette::Offset {}
+set watchFile [file join $root watch.out]
+set wf [open $watchFile w]
+puts $wf "toolbar-watch-ready"
+puts $wf "area 100 100 1100 820"
+puts $wf "area 400 120 1400 840"
+close $wf
+set ch [open $watchFile r]
+set ::QuickPalette::WatchPipe $ch
+set gen [incr ::QuickPalette::WatchSerial]
+::QuickPalette::WatchRead $ch $gen
+update idletasks
+check {$::QuickPalette::WatchPipe eq "" && $::QuickPalette::Area eq {400 120 1400 840}} "WatchRead did not coalesce or close on EOF"
+puts "PASS: multi-monitor relocate, relative offsets, compact rebuild, stale drag refresh and watch coalescing"
 destroy $w
 file delete -force -- $root

@@ -1,15 +1,15 @@
 # OrCAD Quick Tools 安装与升级
 
-**v0.41.0 · 2026.12.30**　适用于 Windows 上的 OrCAD Capture / Allegro Design Entry CIS 16.6 和 17.4。
+**v0.44.0 · 2026.12.31**　适用于 Windows 上的 OrCAD Capture / Allegro Design Entry CIS 16.6 和 17.4。
 
-[GitHub 下载安装包](https://raw.githubusercontent.com/XiaoHang9527/orcad-capture-quick-tools/main/downloads/OrCADQuickTools-2026.12.30-runtime.zip?v=0.41.0) · [Gitee 下载安装包](https://gitee.com/xiaohang_hw/orcad-capture-quick-tools/raw/main/downloads/OrCADQuickTools-2026.12.30-runtime.zip?v=0.41.0)
+[GitHub 下载安装包](https://raw.githubusercontent.com/XiaoHang9527/orcad-capture-quick-tools/main/downloads/OrCADQuickTools-2026.12.31-runtime.zip?v=0.44.0) · [Gitee 下载安装包](https://gitee.com/xiaohang_hw/orcad-capture-quick-tools/raw/main/downloads/OrCADQuickTools-2026.12.31-runtime.zip?v=0.44.0)
 
-下载 `OrCADQuickTools-2026.12.30-runtime.zip`。两个镜像提供相同内容。压缩包根目录应只有两个文件。
+下载 `OrCADQuickTools-2026.12.31-runtime.zip`。两个镜像提供相同内容。压缩包根目录应只有两个文件。
 
 | 文件 | 作用 |
 | --- | --- |
 | `OrCADQuickTools.tcl` | 自动加载入口，包含菜单、工具栏、快捷键和业务功能 |
-| `OrCADWheelZoom.exe` | 配套辅助程序，文件版本 `0.41.0.0`，处理鼠标导航、窗口关联、表格读取和更新等 |
+| `OrCADWheelZoom.exe` | 配套辅助程序，文件版本 `0.44.0.0`，处理鼠标导航、窗口关联、表格读取和更新等 |
 
 ## 首次安装或从 v0.26.7 迁移
 
@@ -32,12 +32,12 @@
 
 ## 核对下载
 
-[ZIP 的 SHA-256](OrCADQuickTools-2026.12.30-runtime.zip.sha256) · [解压后两个文件的 SHA-256](OrCADQuickTools-2026.12.30-files.sha256) · [版本清单](latest.txt) · [清单签名](latest.sig)
+[ZIP 的 SHA-256](OrCADQuickTools-2026.12.31-runtime.zip.sha256) · [解压后两个文件的 SHA-256](OrCADQuickTools-2026.12.31-files.sha256) · [版本清单](latest.txt) · [清单签名](latest.sig)
 
 在下载目录打开 PowerShell，执行下面的命令，将输出与 ZIP 校验文件中的第一列比对。若不一致，请重新下载。
 
 ```powershell
-(Get-FileHash -LiteralPath '.\OrCADQuickTools-2026.12.30-runtime.zip' -Algorithm SHA256).Hash
+(Get-FileHash -LiteralPath '.\OrCADQuickTools-2026.12.31-runtime.zip' -Algorithm SHA256).Hash
 ```
 
 ## 常见问题

@@ -45,7 +45,7 @@ proc ::QuickTable::Window {w title} {
     pack $w.status -side bottom -fill x
     bind $w.status <Configure> {if {%w > 60} {%W configure -wraplength [expr {%w-28}]}}
 }
-proc ::QuickTable::Show {w width height {where right} {modal 0}} {
+proc ::QuickTable::Show {w width height {where right} {modal 0} {kind navigator}} {
     set area [::QuickDialogs::Area $w]
     foreach {l t r b} $area break
     set line [font metrics $::QuickTable::face -linespace]
@@ -56,7 +56,12 @@ proc ::QuickTable::Show {w width height {where right} {modal 0}} {
     set minx [Min $sx [expr {[Max [winfo reqwidth $w.top] [winfo reqwidth $w.bar]]+12}]]
     set miny [Min $sy [expr {[winfo reqheight $w.top]+[winfo reqheight $w.bar]+8*$line}]]
     set dx [Min $sx [Max $minx [expr {$width*$em}]]]
-    set dy [Min $sy [Max $miny [expr {$height*$line}]]]
+    if {$height eq "requested"} {
+        set dy [winfo reqheight $w]
+    } else {
+        set dy [expr {$height*$line}]
+    }
+    set dy [Min $sy [Max $miny $dy]]
     set x [expr {$l+($r-$l-$dx)/2}]
     set y [expr {$t+($b-$t-$dy)/2-$line}]
     if {$where eq "right"} {
@@ -65,7 +70,7 @@ proc ::QuickTable::Show {w width height {where right} {modal 0}} {
     }
     wm minsize $w $minx $miny
     wm geometry $w [format "%dx%d+%d+%d" $dx $dy $x $y]
-    Reveal $w $modal
+    Reveal $w $modal $kind
 }
 proc ::QuickTable::Reveal {w modal {kind navigator}} {
     # The native helper validates the final Tk frame and its mapped title.

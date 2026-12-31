@@ -118,7 +118,7 @@ proc ::QuickMenu::RefreshNow {} {
     set Pending ""
     if {[catch {RefreshMenu} reason]} {
         set State unverified
-        catch {::QuickToolbar::Trace "menu refresh failed: $reason"}
+        catch {::QuickToolbar::Trace "menu refresh failed: $reason" {WARN menu refresh failed}}
     }
 }
 

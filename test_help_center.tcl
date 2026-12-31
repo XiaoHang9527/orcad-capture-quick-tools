@@ -122,6 +122,55 @@ check {$::QuickPick::DoubleEnabled && [$pick cget -text] eq "\u5DF2\u5F00\u542F"
        ![::QuickPick::Continuous] && $::QuickKeys::Draft eq $originalDraft &&
        [list [winfo width $w] [winfo height $w]] eq $normalSize} "Preference activated a tool, moved the dialog or lost the draft"
 puts "PASS: target tool search, double-click preference and in-place toolbar instructions"
+set logs $w.view.options.debug
+check {[shown $logs.switch] && [shown $logs.clear] && ![::QuickLog::Debug] &&
+       [$logs.switch cget -text] eq "\u5DF2\u5173\u95ED" &&
+       [string first "\u7F51\u7EDC\u540D" [$logs.detail cget -text]]>=0 &&
+       [string first "7 \u5929" [$logs.detail cget -text]]>=0 &&
+       [string first "5 MB" [$logs.detail cget -text]]>=0} "Default diagnostic state or privacy note missing"
+set viewport [winfo height $w.view]
+if {[winfo y $logs]+[winfo height $logs]>$viewport} {
+    check {[shown $w.y]} "No scrollbar for diagnostic controls"
+    set offset [expr {[winfo y $logs]+([winfo height $logs]-$viewport)/2.0}]
+    $w.view yview moveto [expr {$offset/[lindex [$w.view cget -scrollregion] 3]}]
+    update
+}
+foreach child [list $logs.detail $logs.switch $logs.clear] {
+    set y [expr {[winfo rooty $child]-[winfo rooty $w.view]}]
+    check {[winfo reqwidth $child]<=[winfo width $child] && $y>=0 &&
+           $y+[winfo height $child]<=$viewport} "Diagnostic control clipped"
+}
+::QuickLog::Toggle
+event generate $w <Activate>
+update
+check {[$logs.switch cget -text] eq "\u5DF2\u5F00\u542F"} "External debug change not reflected on activation"
+::QuickLog::Toggle
+event generate $w <Activate>
+update
+check {[$logs.switch cget -text] eq "\u5DF2\u5173\u95ED"} "External opt-out not reflected on activation"
+$logs.switch invoke
+update
+check {[::QuickLog::Debug] && [$logs.switch cget -text] eq "\u5DF2\u5F00\u542F" &&
+       [string first "\u5206\u4EAB" [$w.note.info cget -text]]>=0} "Debug toggle or reminder failed"
+# Keep deletion out of the UI test. The cleanup implementation has its own fixtures.
+rename ::QuickLog::Clear ::QuickLog::RealClear
+proc ::QuickLog::Clear {} {return "\u5DF2\u6E05\u7406 3 \u4E2A\u6587\u4EF6\u3002"}
+$logs.clear invoke
+check {[$w.note.info cget -text] eq "\u5DF2\u6E05\u7406 3 \u4E2A\u6587\u4EF6\u3002" && [::QuickLog::Debug]} "Cleanup feedback or toggle state lost"
+proc ::QuickLog::Clear {} {error "clear failed"}
+$logs.clear invoke
+check {[string first "clear failed" [$w.note.info cget -text]]>=0} "Cleanup failure hidden"
+rename ::QuickLog::Clear {}
+rename ::QuickLog::RealClear ::QuickLog::Clear
+rename ::QuickLog::Toggle ::QuickLog::RealToggle
+proc ::QuickLog::Toggle {} {error "write failed"}
+$logs.switch invoke
+check {[$logs.switch cget -text] eq "\u5DF2\u5F00\u542F" && [string first "write failed" [$w.note.info cget -text]]>=0} "Failed toggle changed the display"
+rename ::QuickLog::Toggle {}
+rename ::QuickLog::RealToggle ::QuickLog::Toggle
+check {[winfo id $w]==$owner && $::QuickKeys::Draft eq $originalDraft &&
+       [list [winfo width $w] [winfo height $w]] eq $normalSize} "Log actions changed the window or shortcut draft"
+puts "PASS: private debug opt-in, cleanup feedback and failure handling in settings"
 $w.tabs.about invoke
 update
 set u $w.view.about.update
@@ -164,6 +213,12 @@ $w.filters.edit invoke
 update
 check {[$b.d13 cget -text] eq "Alt+S" && [$b.k13 cget -text] eq "Ctrl+F2" &&
        ![::QuickKeys::Changed] && [llength [visibleRows]]==20} "Reopen saved pending shortcut"
+$w.tabs.options invoke
+update
+check {[$logs.switch cget -text] eq "\u5DF2\u5F00\u542F"} "Debug state lost on reopen"
+$logs.switch invoke
+check {![::QuickLog::Debug] && [$logs.switch cget -text] eq "\u5DF2\u5173\u95ED" &&
+       [string first "\u8B66\u544A" [$w.note.info cget -text]]>=0} "Failed to turn off debug logging"
 $w.bar.cancel invoke
 check {![winfo exists $w] && $dialogs==2} "Clean close should not prompt"
 puts "PASS: guarded close, save, reopen and observer cleanup"

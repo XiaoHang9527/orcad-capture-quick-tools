@@ -46,7 +46,7 @@ proc MenuCommand {id} {
     if {$::menuFailure} {error "native Signals error"}
 }
 rename ::SignalsNavigation::Log ::SignalsNavigation::OriginalLog
-proc ::SignalsNavigation::Log {message} {lappend ::logs $message}
+proc ::SignalsNavigation::Log {message {safe ""}} {lappend ::logs $message}
 rename ::SignalsNavigation::Notice ::SignalsNavigation::OriginalNotice
 proc ::SignalsNavigation::Notice {message} {lappend ::notices $message}
 

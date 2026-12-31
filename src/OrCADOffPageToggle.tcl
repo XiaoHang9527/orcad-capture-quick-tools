@@ -81,22 +81,12 @@ proc ::OffPageDirection::Target {name} {
         default {error "\u6682\u4E0D\u652F\u6301\u8DE8\u9875\u7B26\u53F7 $name\u3002\u8BF7\u9009\u62E9 OFFPAGELEFT-L\u3001OFFPAGELEFT-R\u3001OFFPAGELEFT/L \u6216 OFFPAGELEFT/R\u3002"}
     }
 }
-proc ::OffPageDirection::Log {message {summary ""}} {
+proc ::OffPageDirection::Log {message {summary ""} {safe ""}} {
     variable LogFile
-    # The console gets a readable summary. Keep native details and traces in the log.
+    # Only opt-in debug diagnostics may persist the native details and traces.
     if {$summary eq ""} {set summary $message}
     catch {puts "\u8DE8\u9875\u7B26\u53F7\uFF1A$summary"}
-    if {$LogFile ne ""} {
-        set f ""
-        catch {
-            set f [open $LogFile a]
-            fconfigure $f -encoding utf-8
-            puts $f $message
-            close $f
-            set f ""
-        }
-        if {$f ne ""} {catch {close $f}}
-    }
+    if {$LogFile ne ""} {catch {::QuickLog::Write $LogFile $message $safe}}
 }
 
 # Work only with typed objects returned by the page iterator. Never cast
@@ -422,7 +412,7 @@ proc ::OffPageDirection::VerifyDisplayFont {property savedFont name} {
         catch {DboTclHelper_sDeleteLOGFONT $actualFont}
     }
     if {$code} {
-        Log "Display font verification unavailable for $name: $message" "\u65E0\u6CD5\u6838\u5B9E $name \u7684\u663E\u793A\u5B57\u4F53\u3002$message"
+        Log "Display font verification unavailable for $name: $message" "\u65E0\u6CD5\u6838\u5B9E $name \u7684\u663E\u793A\u5B57\u4F53\u3002$message" {WARN off-page font verification unavailable}
     } elseif {$expected != $actual} {
         error "$name \u7684\u663E\u793A\u5B57\u4F53\u53D1\u751F\u53D8\u5316\uFF0C\u9884\u671F\u5B57\u4F53 ID \u4E3A $expected\uFF0C\u5B9E\u9645\u4E3A $actual\u3002"
     }
@@ -565,9 +555,9 @@ proc ::OffPageDirection::Execute {} {
         }
         catch {DboTclHelper_sEvalPage $page}
         catch {Menu "View::Zoom::Redraw"}
-        catch {Log "FAILED: $details" "\u5207\u6362\u5931\u8D25\u3002$message"}
+        catch {Log "FAILED: $details" "\u5207\u6362\u5931\u8D25\u3002$message" {ERROR off-page replacement failed}}
         if {[llength $failures]} {
-            Log "RESTORE FAILURES: $failures" "\u539F\u7B26\u53F7\u672A\u80FD\u5168\u90E8\u6062\u590D\uFF0C\u8BF7\u52FF\u4FDD\u5B58\u3002"
+            Log "RESTORE FAILURES: $failures" "\u539F\u7B26\u53F7\u672A\u80FD\u5168\u90E8\u6062\u590D\uFF0C\u8BF7\u52FF\u4FDD\u5B58\u3002" {ERROR off-page rollback incomplete}
             error "\u6062\u590D\u539F\u7B26\u53F7\u5931\u8D25\uFF01\u8BF7\u52FF\u4FDD\u5B58\u5F53\u524D\u8BBE\u8BA1\u3002\u8BF7\u5173\u95ED\u8BBE\u8BA1\u540E\u91CD\u65B0\u6253\u5F00\u5907\u4EFD\u3002\n\n$message\n[join $failures "\n"]"
         }
         error "$message\n\n\u5DF2\u6062\u590D\u5904\u7406\u8FC7\u7684\u8FDE\u63A5\u7B26\uFF0C\u672C\u6B21\u5207\u6362\u672A\u5B8C\u6210\u3002"
@@ -588,7 +578,7 @@ proc ::OffPageDirection::Run {} {
     set Busy 0
     if {$code} {
         if {[llength [info commands ::QuickPick::Cancel]]} {::QuickPick::Cancel}
-        catch {Log "ERROR: $message\n$::errorInfo" "$message"}
+        catch {Log "ERROR: $message\n$::errorInfo" "$message" {ERROR off-page toggle failed}}
         ::QuickDialogs::Native tk_messageBox -type ok -icon error -title "\u5207\u6362\u8DE8\u9875\u7B26\u53F7\u65B9\u5411 - [::QuickToolsHelp::Binding ::OrCADQuickTools::ToggleOffPage]" \
             -message "\u8DE8\u9875\u7B26\u53F7\u65B9\u5411\u5207\u6362\u672A\u5B8C\u6210\u3002\n$message\n\n\u8BCA\u65AD\u65E5\u5FD7\n$LogFile"
     }

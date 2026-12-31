@@ -11,7 +11,11 @@ array set connectors {cx {911 RET} cy {912 OPEN} cz {913 FLOAT}}
 set ::ids(cx) 911; set ::ids(cy) 912; set ::ids(cz) 913
 foreach key {cx cy cz} {lappend ::parts($::pageOf($key)) $key}
 rename ::DboBaseObject_GetObjectType objectType
-proc DboBaseObject_GetObjectType {object} {if {[info exists ::connectors($object)]} {return 38}; return [objectType $object]}
+proc DboBaseObject_GetObjectType {object} {
+    if {[info exists ::asBus] && $object eq "xcy"} {return 42}
+    if {[info exists ::connectors($object)]} {return 38}
+    return [objectType $object]
+}
 rename ::host underlying
 proc host {obj method args} {
     if {$method eq "GetOffPageConnectorFromID"} {
@@ -62,6 +66,7 @@ proc ::QuickToolsDbo::Objects {obj create next destroy args} {
         }
         NewNetsIter {return [list $obj]}
         NewOffPageConnectorsIter {
+            if {[info exists ::more($obj)]} {return $::more($obj)}
             switch -- $obj {n7 - p1 {return cx} n8 {return cy} p2 {return {cy cz}} default {return {}}}
         }
         NewPortInstsIter {error "Unsafe flat proxy iterator"}
@@ -132,6 +137,55 @@ unset ::IterDefs_PRIMITIVES
 check {[catch {::NetReview::Collect $owner}]} "Missing primitive enumeration"
 set ::IterDefs_PRIMITIVES 19
 puts "PASS: re-read before jump, connector placement, hidden targets and unavailable views"
+# Two placements on one page can coexist with a valid endpoint on another.
+# Use actual symbol text, not the flat net name. Do not merge separators,
+# duplicate iterator hits, blank names or identical page names in other sheets.
+set ca [list off {Main A} 101 {D[0]} ""]
+set cb [list off {Main A} 102 { d[0] } ""]
+set cc [list off {Main B} 103 {D[0]} ""]
+set cd [list off {Sub A} 104 {D[0]} ""]
+set other [list [list off {Main A} 105 {} ""] [list off {Main A} 106 " " ""] \
+    [list off {Main A} 107 CLK_A ""] [list off {Main A} 108 CLK-A ""]]
+check {[::NetReview::DuplicateGroups [concat [list $ca $cc $cd $ca] $other]] eq {}} "False duplicate across pages or iterators"
+check {[::NetReview::DuplicateGroups [list $cb $ca $ca $cd $cc]] eq [list [list $ca $cb]]} "Case or bus notation lost"
+set connectors(cx) {911 OPEN}
+set connectors(cz) {913 { open }}
+set groupName(cx) n8
+set more(p2) {cy cz cy}
+foreach {n all unresolved} [::NetReview::Collect $owner] break
+set duplicates {}
+foreach item $all {
+    if {[lindex $item 0] eq "duplicate"} {lappend duplicates $item}
+    check {[lindex $item 0] ne "cross" || [lindex $item 1 1] ne "OPEN"} "Two pages incorrectly marked as one"
+}
+check {$n==10 && [llength $duplicates]==2} "Expected two targets on page 2 even with a peer on page 1"
+foreach item $duplicates {
+    check {[lindex $item 1 2] eq "\u2014" && [lindex $item 1 3] eq "P10. Signals" && [llength [lindex $item 3]]==2} "Misleading count or page"
+    set name [lindex $item 2 2]
+    set duplicate($name) $item
+}
+::NetReview::Locate $owner $duplicate(912)
+check {$selected eq "cy" && $nativePage eq "p2"} "First duplicate"
+::NetReview::Locate $owner $duplicate(913)
+check {$selected eq "cz" && $nativePage eq "p2"} "Unassigned duplicate"
+set before $calls; set nativePage p1
+set connectors(cz) {913 RENAME}
+check {[catch {::NetReview::Locate $owner $duplicate(912)}] && $calls eq $before && $nativePage eq "p1"} "Changed sibling selected"
+set connectors(cz) {913 OPEN}
+set more(p2) cy
+check {[catch {::NetReview::Locate $owner $duplicate(912)}] && $calls eq $before} "Removed sibling selected"
+unset more(p2)
+# A bus symbol still has a displayed name, but is excluded from physical pin counts.
+set ::DboBaseObject_NET_BUS 42
+set ::asBus 1
+foreach {n all unresolved bus} [::NetReview::Collect $owner] break
+set dupCount 0
+foreach item $all {if {[lindex $item 0] eq "duplicate"} {incr dupCount}}
+check {$bus==1 && $dupCount==2 && $n==10} "Bus and unassigned symbol"
+unset ::DboBaseObject_NET_BUS ::asBus
+set connectors(cx) {911 RET}; set groupName(cx) n7; set connectors(cz) {913 FLOAT}
+set nativePage p1
+puts "PASS: page-local name groups, physical and orphan targets, case, buses, sibling recheck"
 ::NetReview::Build
 set w $::NetReview::w
 update
@@ -159,3 +213,79 @@ check {[$w.status cget -fg] eq "#ab391b" && ![llength $::NetReview::issues]} "Fa
 closesafe $w
 check {![llength [trace vinfo ::NetReview::text]]} "Trace cleanup"
 puts "PASS: UI search, ignore, re-enable, failed scan, safe XLSX and teardown"
+
+# Use actual click bindings in Tk and a stand-in for the async native helper.
+set ::env(ORCAD_CAPTCL_ADOPT_CHILD) 1
+set ownerCalls {}; set raiseCount 0; set remapped 0
+proc ::NetNavigator::open {command mode} {
+    set w $::NetReview::w
+    lappend ::ownerCalls [list [lindex $command 2] [lindex $command 3] [lindex $command 4] [wm state $w] [wm title $w]]
+    return [::open [list | [info nameofexecutable] << {exit 0}] r]
+}
+proc ::NetNavigator::RaiseAfterJump {w id} {incr ::raiseCount}
+set badTable 0
+set nativePage p1
+set connectors(cz) {913 OPEN}
+::NetReview::Build
+set until [expr {[clock clicks -milliseconds]+3000}]
+while {!$::QuickTable::data($w,owned) && [clock clicks -milliseconds]<$until} {update; after 5}
+update
+set label "\u5168\u8BBE\u8BA1\u7F51\u7EDC\u68C0\u67E5 \u00B7 \u53EA\u8BFB"
+check {$::QuickTable::data($w,owned) && $ownerCalls eq [list [list --own-net-review [pid] [expr {wide([winfo id $w])}] normal $label]]} "Window ownership request: $ownerCalls"
+bind $w <Unmap> {if {"%W" eq $::NetReview::w} {incr ::remapped}}
+set table $w.table
+set line $::QuickTable::data($table,line)
+check {[winfo width $w] <= 86*$::QuickTable::data($table,em) && ![winfo ismapped $table.x] &&
+       [::QuickTable::Page $table] >= 5 && [winfo height $w] < 24*[font metrics $::QuickTable::face -linespace]} "Compact geometry"
+foreach button [list $w.bar.export $w.top.kinds.k7] {
+    check {[winfo ismapped $button] && [winfo x $button]+[winfo width $button] <= [winfo width [winfo parent $button]]} "Clipped controls"
+}
+proc doubleClickReview {body y time} {
+    foreach offset {0 90} {
+        set press [expr {$time + $offset}]
+        event generate $body <ButtonPress-1> -x 8 -y $y -time $press
+        event generate $body <ButtonRelease-1> -x 8 -y $y -time [expr {$press + 40}]
+        update
+    }
+}
+$w.top.kinds.k3 invoke
+set crossCount [llength $::NetReview::visible]
+$w.top.kinds.k7 invoke
+update
+check {$crossCount>2 && [llength $::NetReview::visible]==2} "Duplicate and combined cross-page filters"
+set initial [$table.body find all]
+doubleClickReview $table.body 5 2000
+check {$nativePage eq "p2" && $selected eq "cy" && [$table.body find all] eq $initial && !$raiseCount && !$remapped} "Owned review flicker or wrong target"
+doubleClickReview $table.body [expr {$line+5}] 4000
+check {$selected eq "cz" && !$raiseCount && !$remapped} "Second target"
+set before $calls
+doubleClickReview $table.body [expr {2*$line+5}] 6000
+check {$before eq $calls} "Blank area activated a target"
+$w.bar.hide invoke
+check {[llength $::NetReview::visible]==1 && [lindex [::NetReview::At 0] 2 2] eq "912"} "Ignore should hide one occurrence"
+$w.bar.restore invoke
+$w.top.kinds.k0 invoke
+update
+# Leave a sliver of the next row visible, then exercise the real second press.
+set newHeight [expr {[winfo height $w]-[winfo height $table.body]+4*$line+12}]
+wm geometry $w "[winfo width $w]x$newHeight"
+update
+set i [::QuickTable::Page $table]
+set y [expr {$i*$line+4}]
+check {$y < [winfo height $table.body] && $i+1 < [llength $::NetReview::visible]} "Fixture did not create a partial row"
+set ::clicked -1
+set ::QuickTable::data($table,open) {set ::clicked}
+doubleClickReview $table.body $y 8000
+check {$::clicked==$i} "Revealing the partial row activated its neighbor"
+set ::QuickTable::data($w,owned) 0
+::QuickTable::KeepVisible $w
+set ::QuickTable::data($w,owned) 1
+update
+check {!$raiseCount} "Late owner confirmation raised the window"
+set ::QuickTable::data($w,owned) 0
+::QuickTable::KeepVisible $w
+update
+check {$raiseCount==1} "Missing fallback for unavailable owner"
+closesafe $w
+check {![info exists ::QuickTable::data($w,owned)]} "Owner state leaked"
+puts "PASS: compact review, owned double-click, no remap, no repaint, partial row, filters, restore and fallback"

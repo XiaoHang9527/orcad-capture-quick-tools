@@ -42,9 +42,7 @@ internal static class OrCADWheelZoom
     static PanViewport panViewport, panToFinish;
     static int panWorkerBusy;
     static int panCount;
-    static readonly object reasonLock = new object();
-    static readonly Dictionary<string, int> reasonCounts = new Dictionary<string, int>();
-    static readonly Dictionary<string, string> reasonDetails = new Dictionary<string, string>();
+    static readonly InputDiagnostics inputLog = new InputDiagnostics();
     static int receivedWheels;
     static int timerTicks;
     static int mouseCallbacks, rawWheels, rawRightDowns, hookRearms;
@@ -182,6 +180,7 @@ internal static class OrCADWheelZoom
     }
     delegate IntPtr HookProc(int code, IntPtr message, IntPtr data);
     delegate bool EnumWindowProc(IntPtr window, IntPtr parameter);
+    delegate void WinEventProc(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint thread, uint time);
     [StructLayout(LayoutKind.Sequential)] internal struct MenuBarInfo
     { public uint Size; public int L, T, R, B; public IntPtr Menu, MenuWindow; public uint Flags; }
     [StructLayout(LayoutKind.Sequential)] internal struct MenuItemInfo
@@ -191,6 +190,8 @@ internal static class OrCADWheelZoom
         public uint TextLength; public IntPtr ItemBitmap;
     }
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowProc callback, IntPtr parameter);
+    [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr module, WinEventProc proc, uint processId, uint threadId, uint flags);
+    [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr hook);
     [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr window, uint objectId, ref Guid interfaceId,
         [MarshalAs(UnmanagedType.Interface)] out IAccessible accessible);
     [DllImport("oleacc.dll")] static extern int AccessibleChildren(IAccessible accessible, int start, int count,
@@ -242,36 +243,77 @@ internal static class OrCADWheelZoom
 
     static string ClassOf(IntPtr hwnd)
     { var b = new StringBuilder(256); GetClassName(hwnd, b, b.Capacity); return b.ToString(); }
-    static void Log(string text)
+    static void Log(string text, string safeWarningOrError = null)
     {
-        try {
-            if (File.Exists(logPath) && new FileInfo(logPath).Length > 1048576)
-                File.WriteAllText(logPath, "Wheel diagnostic log restarted (1 MiB limit).\r\n");
-            File.AppendAllText(logPath, DateTime.Now.ToString("s") + " " + text + Environment.NewLine);
-        } catch {}
+        if (!String.IsNullOrEmpty(logPath)) QuickDiagnostics.Write(logPath, text, safeWarningOrError);
     }
     static void Status(string text)
     { try { File.WriteAllText(statePath + ".status", text); } catch {} }
 
-    static void Record(string reason, string detail)
+    // Hook and pan worker only touch memory. The message timer samples the
+    // preference, drains the counters, then writes outside the input lock.
+    internal sealed class InputDiagnostics
     {
-        lock (reasonLock) {
-            int count;
-            reasonCounts.TryGetValue(reason, out count);
-            reasonCounts[reason] = count + 1;
-            reasonDetails[reason] = detail;
+        readonly object gate = new object();
+        readonly Dictionary<string, int> counts = new Dictionary<string, int>();
+        readonly Dictionary<string, string> details = new Dictionary<string, string>();
+        volatile bool detailed;
+        internal bool Detailed { get { return detailed; } }
+
+        static string SafeFault(string reason)
+        {
+            switch (reason) {
+                case "gui-query-failed": return "WARN gui-query-failed";
+                case "pan-right-click-failed": return "WARN pan-right-click-failed";
+                case "pan-unsupported-scroll-range": return "WARN pan-unsupported-scroll-range";
+                case "pan-scroll-timeout": return "WARN pan-scroll-timeout";
+                case "pan-end-scroll-timeout": return "WARN pan-end-scroll-timeout";
+                case "pan-unsafe-scroll": return "WARN pan-unsafe-scroll";
+                case "post-failed": return "WARN post-failed";
+                case "pan-worker-error": return "ERROR pan-worker-error";
+                case "pan-timer-error": return "ERROR pan-timer-error";
+                case "exception": return "ERROR input-callback";
+                default: return null;
+            }
+        }
+
+        internal void Record(string reason, string detail)
+        {
+            if (!detailed && SafeFault(reason) == null) return;
+            lock (gate) {
+                int count;
+                counts.TryGetValue(reason, out count);
+                counts[reason] = count + 1;
+                if (detailed) details[reason] = detail;
+            }
+        }
+
+        internal void Flush(bool enabled, int posted, Action<string, string> write)
+        {
+            List<KeyValuePair<string, string>> lines;
+            lock (gate) {
+                detailed = enabled;
+                if (counts.Count == 0) return;
+                lines = new List<KeyValuePair<string, string>>(counts.Count);
+                foreach (var reason in counts) {
+                    string safe = SafeFault(reason.Key), detail;
+                    if (enabled && details.TryGetValue(reason.Key, out detail))
+                        detail = "reason=" + reason.Key + " count=" + reason.Value + "; " + detail + "; posted=" + posted;
+                    else if (safe != null) detail = safe;
+                    else continue;
+                    lines.Add(new KeyValuePair<string, string>(detail, safe));
+                }
+                counts.Clear(); details.Clear();
+            }
+            foreach (var line in lines) write(line.Key, line.Value);
         }
     }
 
+    static void Record(string reason, string detail) { inputLog.Record(reason, detail); }
+
     static void FlushReasons()
     {
-        var lines = new List<string>();
-        lock (reasonLock) {
-            foreach (var reason in reasonCounts)
-                lines.Add("reason=" + reason.Key + " count=" + reason.Value + "; " + reasonDetails[reason.Key] + "; posted=" + wheelCount);
-            reasonCounts.Clear(); reasonDetails.Clear();
-        }
-        foreach (string line in lines) Log(line);
+        inputLog.Flush(QuickDiagnostics.DebugEnabled, wheelCount, Log);
     }
 
     static string ConfigureDpi()
@@ -457,13 +499,15 @@ internal static class OrCADWheelZoom
         // MSLLHOOKSTRUCT.pt uses per-monitor-aware screen coordinates.
         // Do not guess a scale, substitute the focus HWND, or search behind another app.
         IntPtr hit = WindowFromPhysicalPoint(pt);
-        IntPtr legacyHit = WindowFromPoint(pt);
+        bool trace = inputLog.Detailed;
+        IntPtr legacyHit = trace ? WindowFromPoint(pt) : IntPtr.Zero;
         uint hitPid; uint hitThread = GetWindowThreadProcessId(hit, out hitPid);
         bool background = pid != capturePid;
         bool ownWindow = hit != IntPtr.Zero && DrawingNavigationAllowed(top, hit);
         if (background && !ownWindow) {
-            Record("inactive-hover-rejected", "foreground=" + WindowInfo(top) + " hit=" + WindowInfo(hit)
-                + " stateMode=" + stateMode); return false;
+            if (trace) Record("inactive-hover-rejected", "foreground=" + WindowInfo(top) + " hit=" + WindowInfo(hit)
+                + " stateMode=" + stateMode);
+            return false;
         }
         if (!background && !IsWindowEnabled(top)) { Record("disabled-frame", ""); return false; }
         // Query Capture's input queue when it is inactive, not the other app's
@@ -496,7 +540,7 @@ internal static class OrCADWheelZoom
                 && IsWindowVisible(mdiChild) && IsWindowEnabled(mdiChild))
             {
                 currentPage = true;
-                mdiQuery = "focused-pan/" + mdiChild.ToInt64().ToString("X");
+                if (trace) mdiQuery = "focused-pan/" + mdiChild.ToInt64().ToString("X");
             }
             else {
                 // Background hover, other focus, wheels and Signals still need
@@ -507,9 +551,9 @@ internal static class OrCADWheelZoom
                 {
                     ulong childValue = IntPtr.Size == 4 ? unchecked((uint)mdiChild.ToInt32()) : unchecked((ulong)mdiChild.ToInt64());
                     currentPage = result.ToUInt64() == childValue;
-                    mdiQuery = "active=" + result.ToUInt64().ToString("X") + "/hover=" + childValue.ToString("X");
+                    if (trace) mdiQuery = "active=" + result.ToUInt64().ToString("X") + "/hover=" + childValue.ToString("X");
                 }
-                else { mdiQuery = "timeout-or-failed/" + Marshal.GetLastWin32Error(); }
+                else if (trace) { mdiQuery = "timeout-or-failed/" + Marshal.GetLastWin32Error(); }
             }
         }
         else if (stateMode == 1) { currentPage = active && hit == gui.Focus; }
@@ -530,23 +574,25 @@ internal static class OrCADWheelZoom
         string reason = ScopeReason(stateMode != 0, modified, gui.Flags, gui.Capture != IntPtr.Zero,
             ownWindow,
             currentPage, ClassOf(hit), GetDlgCtrlID(hit), mdi, inside);
-        POINT cursor; bool cursorKnown = GetPhysicalCursorPos(out cursor);
-        string detail = "eventPhysical=" + pt.X + "," + pt.Y
-            + " cursorPhysical=" + (cursorKnown ? cursor.X + "," + cursor.Y : "unknown")
-            + " targetLogical=" + messagePoint.X + "," + messagePoint.Y
-            + " converted=" + converted + " tclActive=" + active + " stateMode=" + stateMode + " flags=" + gui.Flags
-            + " backgroundHover=" + background
-            + " mdiQuery=" + mdiQuery
-            + " foreground=" + WindowInfo(top) + " foregroundRoot=" + WindowInfo(GetAncestor(top, 2))
-            + " foregroundOwnerRoot=" + WindowInfo(GetAncestor(top, 3))
-            + " drawingRoot=" + WindowInfo(GetAncestor(hit, 2)) + " drawingOwnerRoot=" + WindowInfo(GetAncestor(hit, 3))
-            + " capture=" + WindowInfo(gui.Capture)
-            + " hit=" + WindowInfo(hit) + " legacyHit=" + WindowInfo(legacyHit)
-            + " focus=" + WindowInfo(gui.Focus) + " ancestors=" + Ancestors(hit);
-        Record(reason, detail);
-        if (rightDown && ownWindow && mdi && ClassOf(hit) == "OrRandomView")
-            Record(reason == "eligible" ? "pan-accepted" : "pan-rejected",
-                reason + " mdiQuery=" + mdiQuery + " target=" + hit.ToInt64().ToString("X"));
+        if (trace) {
+            POINT cursor; bool cursorKnown = GetPhysicalCursorPos(out cursor);
+            string detail = "eventPhysical=" + pt.X + "," + pt.Y
+                + " cursorPhysical=" + (cursorKnown ? cursor.X + "," + cursor.Y : "unknown")
+                + " targetLogical=" + messagePoint.X + "," + messagePoint.Y
+                + " converted=" + converted + " tclActive=" + active + " stateMode=" + stateMode + " flags=" + gui.Flags
+                + " backgroundHover=" + background
+                + " mdiQuery=" + mdiQuery
+                + " foreground=" + WindowInfo(top) + " foregroundRoot=" + WindowInfo(GetAncestor(top, 2))
+                + " foregroundOwnerRoot=" + WindowInfo(GetAncestor(top, 3))
+                + " drawingRoot=" + WindowInfo(GetAncestor(hit, 2)) + " drawingOwnerRoot=" + WindowInfo(GetAncestor(hit, 3))
+                + " capture=" + WindowInfo(gui.Capture)
+                + " hit=" + WindowInfo(hit) + " legacyHit=" + WindowInfo(legacyHit)
+                + " focus=" + WindowInfo(gui.Focus) + " ancestors=" + Ancestors(hit);
+            Record(reason, detail);
+            if (rightDown && ownWindow && mdi && ClassOf(hit) == "OrRandomView")
+                Record(reason == "eligible" ? "pan-accepted" : "pan-rejected",
+                    reason + " mdiQuery=" + mdiQuery + " target=" + hit.ToInt64().ToString("X"));
+        }
         if (reason != "eligible") return false;
         view = hit; return true;
     }
@@ -661,7 +707,7 @@ internal static class OrCADWheelZoom
         if (!IsWindow(window)) return false;
         bool enabled = IsWindowEnabled(window), visible = IsWindowVisible(window);
         bool usable = ScrollbarUsable(enabled, visible);
-        if (!usable) Record("pan-axis-unavailable", "bar=" + bar + " window=" + WindowInfo(window)
+        if (!usable && inputLog.Detailed) Record("pan-axis-unavailable", "bar=" + bar + " window=" + WindowInfo(window)
             + " enabled=" + enabled + " visible=" + visible);
         return usable;
     }
@@ -684,7 +730,7 @@ internal static class OrCADWheelZoom
         axis.Message = bar == 0 ? WM_HSCROLL : WM_VSCROLL;
         axis.Initial = info; axis.StartPosition = info.Pos; axis.LastRequested = info.Pos;
         axis.StartClient = startClient; axis.ClientLength = length;
-        Record("pan-axis-" + bar, "axis=" + bar + " owner=" + WindowInfo(owner) + " control=" + control.ToInt64().ToString("X")
+        if (inputLog.Detailed) Record("pan-axis-" + bar, "axis=" + bar + " owner=" + WindowInfo(owner) + " control=" + control.ToInt64().ToString("X")
             + " range=" + info.Min + ".." + info.Max + " page=" + info.Page + " pos=" + info.Pos + " client=" + length);
         return axis;
     }
@@ -734,7 +780,7 @@ internal static class OrCADWheelZoom
             double elapsed = (Stopwatch.GetTimestamp() - axis.PendingAt) * 1000d / Stopwatch.Frequency;
             ScrollResult readback = DelayedScrollResult(axis.PendingPrevious, axis.PendingPosition, actual.Pos, elapsed);
             if (readback == ScrollResult.Delayed) return AxisResult.Idle;
-            Record("pan-scroll-readback", "axis=" + axis.Message.ToString("X") + " desired=" + axis.PendingPosition
+            if (inputLog.Detailed) Record("pan-scroll-readback", "axis=" + axis.Message.ToString("X") + " desired=" + axis.PendingPosition
                 + " actual=" + actual.Pos + " result=" + readback);
             if (readback == ScrollResult.Applied) axis.Route = axis.PendingRoute;
             axis.PendingRoute = null;
@@ -774,7 +820,7 @@ internal static class OrCADWheelZoom
             if (!ReadScroll(axis.ScrollWindow, axis.Bar, out after)) return lastResponse = ScrollResult.Failed;
             ScrollResult response = after.Pos == desired ? ScrollResult.Applied :
                 after.Pos == before.Pos ? ScrollResult.Unchanged : ScrollResult.UnexpectedPosition;
-            Record(response == ScrollResult.Applied ? "pan-scrolled" : "pan-scroll-not-applied",
+            if (inputLog.Detailed) Record(response == ScrollResult.Applied ? "pan-scrolled" : "pan-scroll-not-applied",
                 "axis=" + axis.Message.ToString("X") + " command=5 target=" + WindowInfo(route.Target)
                 + " control=" + route.Control.ToInt64().ToString("X")
                 + " from=" + before.Pos + " desired=" + desired + " actual=" + after.Pos + " result=" + response);
@@ -836,7 +882,7 @@ internal static class OrCADWheelZoom
         if (!PanTargetValid(viewport)) { viewport.Failed = true; return; }
         if (!viewport.Initialized) {
             if (!BeginGrab(viewport)) {
-                Record("pan-no-scrollbars", "ancestors=" + Ancestors(viewport.View));
+                if (inputLog.Detailed) Record("pan-no-scrollbars", "ancestors=" + Ancestors(viewport.View));
                 viewport.Failed = true; return;
             }
             viewport.Initialized = true;
@@ -1001,7 +1047,7 @@ internal static class OrCADWheelZoom
         if (hook != IntPtr.Zero) UnhookWindowsHookEx(hook);
         hook = SetWindowsHookEx(WH_MOUSE_LL, callback, GetModuleHandle(null), 0);
         if (hook == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
-        hookRearms++; Log("Input hook rearmed after cursor motion without callbacks; rearm=" + hookRearms);
+        hookRearms++; Log("Input hook rearmed after cursor motion without callbacks; rearm=" + hookRearms, "WARN input-hook-rearmed");
     }
 
     // Separate one-shot process, no wheel preference changes. Capture's
@@ -1278,12 +1324,13 @@ internal static class OrCADWheelZoom
                     Log("Signals popup cleanup message=" + message.ToString("X") + " posted=" + posted
                         + " window=" + ticket.Window.ToInt64().ToString("X"));
                 }, Thread.Sleep);
-            Log("Signals popup cleanup=" + result + "; Signals will not be invoked again");
+            Log("Signals popup cleanup=" + result + "; Signals will not be invoked again",
+                result == SignalsCleanupResult.StillOpen ? "WARN signals-popup-still-open" : null);
             return result;
         } catch (Exception ex) {
             // The Signals action has already returned; never turn a cleanup
             // exception into a failed-action acknowledgement or retry the action.
-            Log("Signals popup cleanup skipped after action: " + ex.Message);
+            Log("Signals popup cleanup skipped after action: " + ex.Message, "WARN signals-cleanup-failed");
             return SignalsCleanupResult.Skipped;
         }
     }
@@ -1428,7 +1475,7 @@ internal static class OrCADWheelZoom
                             Application.Run(cover);
                         }
                     }
-                } catch (Exception ex) { Log("Signals cover skipped: " + ex.Message); }
+                } catch (Exception ex) { Log("Signals cover skipped: " + ex.Message, "WARN signals-cover-failed"); }
                 finally { lock (startup) { Monitor.Pulse(startup); } }
             });
             thread.IsBackground = true;
@@ -1502,7 +1549,7 @@ internal static class OrCADWheelZoom
                 throw new InvalidOperationException("Release mouse buttons before running Signals");
             input = new SignalsGestureObserver();
             int openingCheckpoint = input.State.Generation;
-            Log("Signals gesture observer ready=" + input.Ready);
+            Log("Signals gesture observer ready=" + input.Ready, input.Ready ? null : "WARN signals-observer-unavailable");
             uint inserted, cleanup;
             bool covered = preview.Start(point, foreground);
             POINT beforeClick;
@@ -1580,7 +1627,7 @@ internal static class OrCADWheelZoom
             WriteSignalsResult(resultPath, cleanupResult == SignalsCleanupResult.StillOpen
                 ? "signals-invoked-menu-open" : "signals-invoked"); return 0;
         } catch (Exception ex) {
-            Log("Signals menu action failed: " + ex);
+            Log("Signals menu action failed: " + ex, "ERROR signals-action-failed");
             try {WriteSignalsResult(resultPath, "error: " + ex.Message);} catch {}
             return 1;
         } finally {
@@ -1640,7 +1687,7 @@ internal static class OrCADWheelZoom
                     }
                     execute(result, valid);
                 } catch (Exception ex) {
-                    Log("Signals mailbox error: " + ex.Message);
+                    Log("Signals mailbox error: " + ex.Message, "ERROR signals-mailbox");
                     if (!File.Exists(result)) try { WriteSignalsResult(result, "error: " + ex.Message); } catch {}
                 } finally {
                     try { File.Delete(working); File.Delete(result + ".cancel"); } catch {}
@@ -1673,7 +1720,7 @@ internal static class OrCADWheelZoom
                     ConfigureDpi();
                     return RunSignalsMailboxLoop(root, delegate {return !target.HasExited;}, PrepareSignalsContext);
                 }
-            } catch (Exception ex) { Log("Signals server failed: " + ex.Message); return 1; }
+            } catch (Exception ex) { Log("Signals server failed: " + ex.Message, "ERROR signals-server"); return 1; }
         }
     }
 
@@ -1690,8 +1737,8 @@ internal static class OrCADWheelZoom
             Action drain = delegate {
                 Interlocked.Exchange(ref queued, 0);
                 try { if (!alive()) { context.ExitThread(); return; } }
-                catch (Exception ex) { Log("Signals lifetime check failed: " + ex.Message); context.ExitThread(); return; }
-                try { mailbox.Drain(); } catch (Exception ex) { Log("Signals inbox read failed: " + ex.Message); }
+                catch (Exception ex) { Log("Signals lifetime check failed: " + ex.Message, "ERROR signals-lifetime"); context.ExitThread(); return; }
+                try { mailbox.Drain(); } catch (Exception ex) { Log("Signals inbox read failed: " + ex.Message, "WARN signals-inbox-read"); }
             };
             Action wake = delegate {
                 if (Interlocked.Exchange(ref queued, 1) != 0) return;
@@ -1741,7 +1788,7 @@ internal static class OrCADWheelZoom
                 try {
                     if (!SignalsLaunchReady(marker)) {
                         logPath = Path.Combine(Path.GetTempPath(), "OrCADSignalsNavigation-native.log");
-                        Log("Capture launch handshake timed out; no input sent");
+                        Log("Capture launch handshake timed out; no input sent", "WARN signals-launch-timeout");
                         WriteSignalsResult(resultPath, "error: Capture launch handshake timed out; update both TCL and EXE");
                     } else {
                         result = PrepareSignalsContext(resultPath);
@@ -1797,40 +1844,166 @@ internal static class OrCADWheelZoom
         return frame;
     }
 
+    internal static bool ToolbarAreaValid(RECT r)
+    {
+        return r.R - r.L >= 200 && r.B - r.T >= 260;
+    }
+
+    internal static string FormatRect(RECT r)
+    {
+        return System.String.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "{0} {1} {2} {3}", r.L, r.T, r.R, r.B);
+    }
+
+    static bool TryPopupArea(bool toolbar, out RECT rect)
+    {
+        rect = new RECT();
+        IntPtr previous = IntPtr.Zero;
+        try {
+            IntPtr frame = CaptureFrame(0);
+            if (frame == IntPtr.Zero) return false;
+            try {
+                previous = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(frame));
+                if (previous == IntPtr.Zero) return false;
+            } catch (EntryPointNotFoundException) { /* Older Windows: shared desktop scale. */ }
+            var info = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
+            if (!GetMonitorInfo(MonitorFromWindow(frame, 2), ref info)) return false;
+            RECT r = info.Work;
+            if (toolbar) {
+                RECT bounds;
+                if (IsIconic(frame) || !GetWindowRect(frame, out bounds) || !ClipToolbarArea(ref r, bounds)) return false;
+            }
+            rect = r;
+            return true;
+        } catch (Exception) { return false; }
+        finally { if (previous != IntPtr.Zero) SetThreadDpiAwarenessContext(previous); }
+    }
+
     // Read-only query before Tk maps the popup. Do not message the Capture UI
     // thread: it is waiting for these coordinates. Its units may differ from
     // this helper's physical pixels, especially on mixed-DPI desktops.
     static int PopupArea(bool toolbar)
     {
-        IntPtr previous = IntPtr.Zero;
         try {
             if (toolbar && !CaptureProcessMatches()) return 2;
-            IntPtr frame = CaptureFrame(0);
-            if (frame == IntPtr.Zero) return 1;
-            try {
-                previous = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(frame));
-                if (previous == IntPtr.Zero) return 1;
-            } catch (EntryPointNotFoundException) { /* Older Windows: shared desktop scale. */ }
-            var info = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
-            if (!GetMonitorInfo(MonitorFromWindow(frame, 2), ref info)) return 1;
-            RECT r = info.Work;
-            if (toolbar) {
-                RECT bounds;
-                if (IsIconic(frame) || !GetWindowRect(frame, out bounds) || !ClipToolbarArea(ref r, bounds)) return 1;
-            }
-            Console.WriteLine(System.String.Format(System.Globalization.CultureInfo.InvariantCulture,
-                "{0} {1} {2} {3}", r.L, r.T, r.R, r.B));
+            RECT r;
+            if (!TryPopupArea(toolbar, out r)) return 1;
+            Console.WriteLine(FormatRect(r));
             return 0;
         } catch (Exception) { return 1; }
-        finally { if (previous != IntPtr.Zero) SetThreadDpiAwarenessContext(previous); }
     }
 
-    internal enum PopupKind { Navigator, Toolbar, Finder }
+    internal delegate bool ToolbarAreaProbe(out RECT rect);
+
+    internal sealed class ToolbarAreaTracker
+    {
+        bool hasLast;
+        RECT last;
+
+        internal bool Accept(bool available, RECT current, out RECT changed)
+        {
+            changed = current;
+            if (!available || !ToolbarAreaValid(current)) return false;
+            if (hasLast && last.L == current.L && last.T == current.T &&
+                last.R == current.R && last.B == current.B) return false;
+            last = current;
+            hasLast = true;
+            return true;
+        }
+    }
+
+    sealed class WinEventSubscription : IDisposable
+    {
+        const uint EventMoveSizeEnd = 0x000Bu;
+        const uint EventMinimizeEnd = 0x0017u;
+        const uint EventObjectLocationChange = 0x800Bu;
+        readonly WinEventProc callback;
+        readonly IntPtr[] hooks = new IntPtr[3];
+
+        internal WinEventSubscription(uint pid, Action onChange)
+        {
+            callback = delegate(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint thread, uint time) {
+                try {
+                    if (idObject != 0 || idChild != 0 || hwnd == IntPtr.Zero) return;
+                    if (ClassOf(hwnd) == "OrCaptureFrame") onChange();
+                } catch {}
+            };
+            System.Runtime.CompilerServices.RuntimeHelpers.PrepareDelegate(callback);
+            uint[] events = new uint[] { EventMoveSizeEnd, EventMinimizeEnd, EventObjectLocationChange };
+            for (int i = 0; i < events.Length; i++)
+                hooks[i] = SetWinEventHook(events[i], events[i], IntPtr.Zero, callback, pid, 0, 0);
+        }
+
+        public void Dispose()
+        {
+            for (int i = 0; i < hooks.Length; i++) {
+                if (hooks[i] != IntPtr.Zero) {
+                    UnhookWinEvent(hooks[i]);
+                    hooks[i] = IntPtr.Zero;
+                }
+            }
+        }
+    }
+
+    internal static void WatchToolbar(Process owner, ToolbarAreaProbe probe, Func<Action, IDisposable> subscribe)
+    {
+        IntPtr input = GetStdHandle(-10);
+        MsgWaitForMultipleObjects(0, IntPtr.Zero, false, 1, 0);
+        var tracker = new ToolbarAreaTracker();
+        bool dirty = false;
+        int idleTicks = 0;
+        Action emit = delegate {
+            RECT current, changed;
+            bool ok = probe(out current);
+            if (tracker.Accept(ok, current, out changed)) {
+                Console.WriteLine("area " + FormatRect(changed));
+                Console.Out.Flush();
+            }
+        };
+        using (var context = new ApplicationContext())
+        using (var timer = new System.Windows.Forms.Timer())
+        using (var subscription = subscribe != null ? subscribe(delegate { dirty = true; }) : null) {
+            timer.Interval = 50;
+            timer.Tick += delegate {
+                try {
+                    if (owner.HasExited || !FindPipeOpen(input)) { context.ExitThread(); return; }
+                    if (dirty || ++idleTicks >= 20) {
+                        dirty = false;
+                        idleTicks = 0;
+                        emit();
+                    }
+                } catch { context.ExitThread(); }
+            };
+            Console.WriteLine("toolbar-watch-ready");
+            Console.Out.Flush();
+            emit();
+            timer.Start();
+            Application.Run(context);
+        }
+    }
+
+    static int RunWatchToolbar()
+    {
+        logPath = Path.Combine(Path.GetTempPath(), "OrCADQuickWindows.log");
+        try {
+            if (capturePid <= 0) return 2;
+            using (var owner = Process.GetProcessById(capturePid)) {
+                if (!owner.ProcessName.Equals("Capture", StringComparison.OrdinalIgnoreCase) || owner.HasExited) return 2;
+                WatchToolbar(owner,
+                    delegate(out RECT r) { return TryPopupArea(true, out r); },
+                    delegate(Action onChange) { return new WinEventSubscription((uint)capturePid, onChange); });
+            }
+            return 0;
+        } catch (Exception ex) { Log("toolbar watch: " + ex.Message, "ERROR toolbar-watch"); return 1; }
+    }
+
+    internal enum PopupKind { Navigator, Toolbar, Finder, NetReview }
 
     internal static bool PopupTitleMatches(PopupKind kind, string title)
     {
         switch (kind) {
             case PopupKind.Toolbar: return title == "OrCAD Quick Tools";
+            case PopupKind.NetReview: return title == "\u5168\u8BBE\u8BA1\u7F51\u7EDC\u68C0\u67E5 \u00B7 \u53EA\u8BFB";
             case PopupKind.Finder: return title == "\u6279\u91CF\u4F4D\u53F7\u5B9A\u4F4D \u00B7 OrCAD Quick Tools";
             case PopupKind.Navigator:
                 return title != null && title.StartsWith("\u7F51\u7EDC\u5BFC\u822A  \u00B7  ", StringComparison.Ordinal);
@@ -1856,8 +2029,7 @@ internal static class OrCADWheelZoom
         const int OwnerField = -8; // GWLP_HWNDPARENT on a top-level window
         const uint Owner = 4; // GW_OWNER
         string label = kind.ToString();
-        logPath = Path.Combine(Path.GetTempPath(), kind == PopupKind.Toolbar ? "OrCADQuickToolbar.log" :
-            kind == PopupKind.Finder ? "OrCADPartFinder.log" : "OrCADNetNavigator.log");
+        logPath = Path.Combine(Path.GetTempPath(), "OrCADQuickWindows.log");
         try {
             long value;
             if (!long.TryParse(handle, out value) || value == 0 || !CaptureProcessMatches()) return 2;
@@ -1874,9 +2046,10 @@ internal static class OrCADWheelZoom
             else SetOwner32(popup, OwnerField, frame.ToInt32());
             int error = Marshal.GetLastWin32Error();
             bool attached = GetWindow(popup, Owner) == frame;
-            Log(label + " pid=" + capturePid + " owner verified=" + attached + (attached ? "" : " error=" + error));
+            Log(label + " pid=" + capturePid + " owner verified=" + attached + (attached ? "" : " error=" + error),
+                attached ? null : "WARN popup-owner-unverified");
             return attached ? 0 : 1;
-        } catch (Exception ex) { Log(label + " owner: " + ex.Message); return 1; }
+        } catch (Exception ex) { Log(label + " owner: " + ex.Message, "ERROR popup-owner"); return 1; }
     }
 
     // The first F-down decides the whole press. Never turn a held F into a
@@ -2019,9 +2192,9 @@ internal static class OrCADWheelZoom
         try {
             using (var owner = Process.GetProcessById(capturePid)) {
                 if (!owner.ProcessName.Equals("Capture", StringComparison.OrdinalIgnoreCase) || owner.HasExited) return 2;
-                logPath = Path.Combine(Path.GetTempPath(), "OrCADWheelZoom-" + capturePid + ".log");
+                logPath = Path.Combine(Path.GetTempPath(), "OrCADWheelZoom.log");
                 using (var shortcut = new FindShortcut()) {
-                    if (!shortcut.Start()) { Console.WriteLine("find-unavailable"); Console.Out.Flush(); return 1; }
+                    if (!shortcut.Start()) { Console.WriteLine("find-unavailable"); Console.Out.Flush(); Log("Find priority unavailable", "WARN find-unavailable"); return 1; }
                     WatchFind(owner, shortcut.Take);
                 }
             }
@@ -2088,6 +2261,8 @@ internal static class OrCADWheelZoom
 
     [STAThread] static int Main(string[] args)
     {
+        if (args.Length == 1 && (args[0] == "--logs-clean" || args[0] == "--logs-clear"))
+            return QuickDiagnostics.Clean(args[0] == "--logs-clear");
         if (args.Length > 0 && args[0] == "--bom-read") return QuickBomReader.Run(args);
         if (args.Length > 0 && (args[0] == "--quick-upgrade" || args[0] == "--quick-worker"))
             return QuickUpgrade.Run(args);
@@ -2098,9 +2273,11 @@ internal static class OrCADWheelZoom
         if (args[0] == "--find-only" && args.Length == 2) return RunFindOnly();
         if (args[0] == "--navigator-area" && args.Length == 2) return PopupArea(false);
         if (args[0] == "--toolbar-area" && args.Length == 2) return PopupArea(true);
+        if (args[0] == "--watch-toolbar" && args.Length == 2) return RunWatchToolbar();
         if (args[0] == "--own-navigator" && args.Length == 3) return OwnPopup(args[2], PopupKind.Navigator);
         if (args[0] == "--own-toolbar" && args.Length == 3) return OwnPopup(args[2], PopupKind.Toolbar);
         if (args[0] == "--own-finder" && args.Length == 3) return OwnPopup(args[2], PopupKind.Finder);
+        if (args[0] == "--own-net-review" && args.Length == 3) return OwnPopup(args[2], PopupKind.NetReview);
         if (args[0] == "--signals-context" && args.Length == 3) return RunSignalsContext(Path.GetFullPath(args[2]));
         if (args[0] == "--signals-server" && args.Length == 3) return RunSignalsServer(Path.GetFullPath(args[2]));
         string name = "Local\\OrCADQuickToolsWheel_" + capturePid;
@@ -2119,7 +2296,7 @@ internal static class OrCADWheelZoom
         bool relayFind = args.Length == 4 && args[3] == "--find";
         if (args[0] != "--run" || (args.Length != 3 && !relayFind)) return 2;
         statePath = Path.GetFullPath(args[2]);
-        logPath = Path.Combine(Path.GetTempPath(), "OrCADWheelZoom-" + capturePid + ".log");
+        logPath = Path.Combine(Path.GetTempPath(), "OrCADWheelZoom.log");
         bool created;
         using (var mutex = new Mutex(true, name + "_single", out created))
         using (var find = new FindShortcut())
@@ -2135,6 +2312,7 @@ internal static class OrCADWheelZoom
                 // The controller may have disabled navigation before this
                 // process acquired the mutex or created its stop event.
                 if (!File.Exists(statePath) || ReadControllerState() == "0") return 0;
+                FlushReasons(); // Sample the initial mode before installing the input hook.
                 System.Runtime.CompilerServices.RuntimeHelpers.PrepareDelegate(callback);
                 hook = SetWindowsHookEx(WH_MOUSE_LL, callback, GetModuleHandle(null), 0);
                 if (hook == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
@@ -2154,7 +2332,7 @@ internal static class OrCADWheelZoom
                     }
                     if (++timerTicks % 5 == 0) {
                         try { CheckInputHook(); } catch (Exception ex) {
-                            Log("ERROR input hook recovery: " + ex.Message); Status("error: " + ex.Message); Application.ExitThread(); return;
+                            Log("ERROR input hook recovery: " + ex.Message, "ERROR input-hook-recovery"); Status("error: " + ex.Message); Application.ExitThread(); return;
                         }
                         Status("running callbacks=" + mouseCallbacks + " rawWheels=" + rawWheels + " rightDowns=" + rawRightDowns
                             + " received=" + receivedWheels + " remapped=" + wheelCount + " pans=" + panCount + " rearmed=" + hookRearms);
@@ -2175,7 +2353,7 @@ internal static class OrCADWheelZoom
                         // A short sharing/read failure is retried next tick. A
                         // stale/missing controller still disables routing safely.
                         if ((DateTime.UtcNow - lastControllerRead).TotalSeconds >= 2) {
-                            if (stateMode != 0) Log("Controller unavailable; navigation paused: " + ex.Message);
+                            if (stateMode != 0) Log("Controller unavailable; navigation paused: " + ex.Message, "WARN controller-unavailable");
                             active = false; stateMode = 0;
                         }
                     }
@@ -2184,13 +2362,13 @@ internal static class OrCADWheelZoom
                     bool ready = find.Start();
                     Console.WriteLine(ready ? "find-priority-ready" : "find-unavailable");
                     Console.Out.Flush();
-                    Log(ready ? "Find priority ready" : "Find priority unavailable");
+                    Log(ready ? "Find priority ready" : "Find priority unavailable", ready ? null : "WARN find-unavailable");
                 }
                 var panTimer = new System.Windows.Forms.Timer(); panTimer.Interval = 16;
                 panTimer.Tick += delegate {
                     if (relayFind && find.Take()) {
                         try { SendFind(); }
-                        catch (Exception ex) { find.Dispose(); Log("Find relay stopped: " + ex.Message); }
+                        catch (Exception ex) { find.Dispose(); Log("Find relay stopped: " + ex.Message, "ERROR find-relay-stopped"); }
                     }
                     try {
                         FlushRightClick();
@@ -2201,7 +2379,7 @@ internal static class OrCADWheelZoom
                                 CancelPan("worker-stopped");
                         }
                         QueuePanWork();
-                    } catch (Exception ex) { CancelPan("timer: " + ex.Message); }
+                    } catch (Exception ex) { Record("pan-timer-error", ex.Message); CancelPan("timer: " + ex.Message); }
                 };
                 timer.Start(); panTimer.Start(); Application.Run(); panTimer.Dispose(); timer.Dispose();
                 FlushReasons();
@@ -2210,7 +2388,7 @@ internal static class OrCADWheelZoom
                 Status("stopped");
                 return 0;
             }
-            catch (Exception ex) { Log("ERROR: " + ex.Message); Status("error: " + ex.Message); return 1; }
+            catch (Exception ex) { Log("ERROR: " + ex.Message, "ERROR navigation-helper"); Status("error: " + ex.Message); return 1; }
             finally { EndGrab("shutdown"); pan.Release(); if (hook != IntPtr.Zero) UnhookWindowsHookEx(hook); if (stop != null) stop.Dispose(); if (capture != null) capture.Dispose(); }
         }
     }

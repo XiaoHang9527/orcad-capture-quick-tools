@@ -2,9 +2,9 @@
 
 在 OrCAD Capture 里按位号找器件、沿网络跨页跳转、对照 BOM 查差异，也可以批量重排位号和导出引脚网络表。工具直接集成到 Capture 的菜单和工具栏，支持自定义快捷键。
 
-**v0.41.0 · 2026.12.30**　Windows · 面向 Capture / Allegro Design Entry CIS 16.6 和 17.4
+**v0.44.0 · 2026.12.31**　Windows · 面向 Capture / Allegro Design Entry CIS 16.6 和 17.4
 
-**[从 Gitee 下载安装包](https://gitee.com/xiaohang_hw/orcad-capture-quick-tools/raw/main/downloads/OrCADQuickTools-2026.12.30-runtime.zip?v=0.41.0)**　·　**[从 GitHub 下载安装包](https://raw.githubusercontent.com/XiaoHang9527/orcad-capture-quick-tools/main/downloads/OrCADQuickTools-2026.12.30-runtime.zip?v=0.41.0)**
+**[从 Gitee 下载安装包](https://gitee.com/xiaohang_hw/orcad-capture-quick-tools/raw/main/downloads/OrCADQuickTools-2026.12.31-runtime.zip?v=0.44.0)**　·　**[从 GitHub 下载安装包](https://raw.githubusercontent.com/XiaoHang9527/orcad-capture-quick-tools/main/downloads/OrCADQuickTools-2026.12.31-runtime.zip?v=0.44.0)**
 
 [安装与校验](downloads/README.md) · [快捷操作速查](快捷操作速查.md) · [更新记录](CHANGELOG.md)
 
@@ -12,7 +12,7 @@
 
 1. 保存设计，退出要安装的 Capture。下载上方 `runtime.zip`，将原有工具和个人配置备份到自动加载目录之外。
 2. 解压后，把 **`OrCADQuickTools.tcl` 和 `OrCADWheelZoom.exe` 两个文件一起**放进该版本安装目录下的 `tools\capture\tclscripts\capAutoLoad`。多版本共存时分别安装。
-3. 重启 Capture，打开原理图，按 `Alt+F1`。右上角应显示 **v0.41.0**。也可以从顶部「快捷工具」打开「帮助与设置」。若当前环境无法创建顶级菜单，请查看 `Accessories → 快捷工具`。
+3. 重启 Capture，打开原理图，按 `Alt+F1`。右上角应显示 **v0.44.0**。也可以从顶部「快捷工具」打开「帮助与设置」。若当前环境无法创建顶级菜单，请查看 `Accessories → 快捷工具`。
 
 从公开版 v0.26.7 升级，请先按上面步骤手动更新一次。已有「关于与更新」的版本可在那里检查更新。**如果旧脚本改过代码或预览字段，请先看[迁移说明](downloads/README.md)，避免覆盖本机改动。**
 
@@ -46,6 +46,8 @@
 
 「设计检查 → 全设计网络检查」还可按物理网络统计器件引脚，排查单引脚网络、跨页符和近似网名。测试点和有意预留的网络需要结合设计判断，检查结果可与 Capture DRC 一起使用。
 
+全设计网络检查支持「同页重名」筛选。例如第 3 页放了两个 `UART_RX`，第 19 页另有一个，检查结果只列出第 3 页的两个符号。双击两行可分别定位，修改图纸后点「重新检查」。同页重复有时是有意放置的，工具只提示，不修改图纸。
+
 ## 把常用操作放在手边
 
 `Alt+F1` 打开快捷操作速查，可按名称、说明或组合键搜索。点击右侧快捷键进入编辑，保存后重启 Capture 生效。若 `Ctrl+F` 与原有查找习惯冲突，可以为「批量位号定位」换键或取消绑定。
@@ -55,7 +57,7 @@
 | [![20 项操作和快捷键](docs/images/shortcuts.png)](docs/images/shortcuts.png) | [![鼠标导航和单击预览开关](docs/images/settings.png)](docs/images/settings.png) | [![勾选按钮并调整顺序](docs/images/layout.png)](docs/images/layout.png) |
 | 查找功能，修改按键 | 管理交互，导入导出配置 | 单击勾选，上移或下移 |
 
-- **工具栏**　在「功能设置 → 工具栏布局」中勾选要显示的按钮，点「保存布局」。隐藏按钮仍可用快捷键。浮动栏立即刷新，已加载的原生栏重启 Capture 后更新。
+- **工具栏**　在「功能设置 → 工具栏布局」中勾选要显示的按钮，点「保存布局」。隐藏按钮仍可用快捷键。浮动栏立即刷新，已加载的原生栏重启 Capture 后更新。右侧浮动栏会随 Capture 跨屏、缩放自动跟随，并记住手动拖动微调后的左右相对位置。
 - **先点工具再选目标**　NC 标记、跨页符换向、修正位号、所选引脚表、同类器件和网络导航支持这种操作。开启连续操作后，双击图标可依次选择目标，再点图标或按 `Esc` 退出。
 - **鼠标与参数**　开启鼠标导航后，在绘图区直接滚轮缩放，按住右键拖动画布。开启单击预览后，选中器件即可在日志窗口查看参数和厂家型号。
 
@@ -77,6 +79,14 @@
 修改图纸前请备份，首次使用建议在副本上试运行。编辑后请检查结果并手动按 `Ctrl+S` 保存。有的环境需要切换视图后才显示页签星号。若提示恢复不完整，请勿保存，从备份重新打开。
 
 全设计引脚表按器件单元分组，保留未连接引脚，无需安装 Excel。全设计范围限当前 DSN，遇到无法核实的重复层级实例会停止，避免导出不完整数据。
+
+## 诊断日志
+
+正常使用时，工具只在诊断文件中记录脱敏的警告和错误。器件参数、框选位号等操作结果仍在 Capture 窗口显示。
+
+遇到问题时，打开 **Alt+F1 → 功能设置 → 调试日志**，开启后重现一次，再关闭。16.6 和 17.4 共享当前 Windows 用户的开关，重启后保留。详细日志可能包含网络名、坐标和路径，分享前请检查内容。关闭开关会停止记录详情，已有文件可点 **清理本工具日志** 删除。清理结果会显示在窗口底部。
+
+诊断文件位于 `%TEMP%`，单文件上限 512 KB，按 7 天和 5 MB 总预算管理。启动时清理过期日志和已退出进程遗留的鼠标状态文件。正在使用或无权删除的文件会跳过，可能暂时超过预算。手动清理不动状态文件、Capture 自身的日志、工程、备份或个人设置。
 
 ## 升级、兼容性与反馈
 

@@ -21,6 +21,49 @@ internal static class WheelNativeTests
         try { return Run(args); }
         catch (Exception ex) { Console.Error.WriteLine("FAIL: " + ex.Message); return 1; }
     }
+
+    static void CheckInputDiagnostics()
+    {
+        var log = new OrCADWheelZoom.InputDiagnostics();
+        int lines = 0;
+        string detail = "", safe = "";
+        Action<string, string> capture = delegate(string text, string fallback) {
+            lines++; detail = text; safe = fallback;
+        };
+        const string sentinel = "PRIVATE_SENTINEL";
+        Equal(log.Detailed, false, "Normal startup has no detailed hook collection");
+        foreach (string reason in new string[] {"eligible", "posted", "pan-scrolled", "pan-right-click",
+            "pan-no-scrollbars", "inactive-hover-rejected", "modifier-or-button-held", sentinel})
+            log.Record(reason, sentinel);
+        log.Flush(false, 12, capture);
+        Equal(lines, 0, "Normal input and unknown reasons do not reach disk");
+        log.Record("post-failed", sentinel);
+        log.Record("post-failed", sentinel);
+        log.Flush(false, 12, capture);
+        Equal(lines, 1, "Repeated warnings are batched");
+        Equal(detail, "WARN post-failed", "Non-debug warning omits dynamic detail");
+        Equal(safe, detail, "Safe warning fallback");
+        log.Record("exception", sentinel);
+        log.Flush(true, 12, capture);
+        Equal(detail, "ERROR input-callback", "Turning debug on does not reveal previous exceptions");
+        Equal(log.Detailed, true, "Live diagnostic collection enabled");
+        log.Record("posted", sentinel);
+        log.Record("posted", sentinel);
+        log.Flush(true, 14, capture);
+        Equal(detail, "reason=posted count=2; " + sentinel + "; posted=14", "Diagnostic aggregation");
+        Equal(safe == null, true, "Normal gestures have no non-debug fallback");
+        log.Record("pan-worker-error", sentinel);
+        log.Flush(true, 14, capture);
+        Equal(detail.Contains(sentinel), true, "Detailed exception available for troubleshooting");
+        Equal(safe, "ERROR pan-worker-error", "Exception fallback contains no dynamic details");
+        log.Record("eligible", sentinel);
+        log.Record("pan-scroll-timeout", sentinel);
+        log.Flush(false, 14, capture);
+        Equal(lines, 5, "Disabling before flush drops pending debug events");
+        Equal(detail, "WARN pan-scroll-timeout", "Pending warning redacted after disabling");
+        log.Flush(true, 14, capture);
+        Equal(lines, 5, "No stale details when enabling again");
+    }
     // Exercise real Windows pipes and a simulated key sample without accessing
     // a drawing, the keyboard or any Capture process.
     static void CheckPickPipe(string mode)
@@ -75,6 +118,32 @@ internal static class WheelNativeTests
             }
         }
     }
+
+    static void CheckToolbarWatchPipe(bool close)
+    {
+        var start = new ProcessStartInfo(Assembly.GetExecutingAssembly().Location,
+            "--test-toolbar-watch " + Process.GetCurrentProcess().Id) {
+            UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
+            CreateNoWindow = true
+        };
+        using (var process = Process.Start(start)) {
+            try {
+                var ready = process.StandardOutput.ReadLineAsync();
+                Equal(ready.Wait(5000) && ready.Result == "toolbar-watch-ready", true, "Toolbar watch ready");
+                var first = process.StandardOutput.ReadLineAsync();
+                Equal(first.Wait(2500) && first.Result == "area 100 100 900 800", true, "Toolbar watch initial area");
+                var moved = process.StandardOutput.ReadLineAsync();
+                Equal(moved.Wait(2500) && moved.Result == "area -1660 130 -220 857", true, "Toolbar watch moved area");
+                if (close) process.StandardInput.Close();
+                else { process.StandardInput.WriteLine("stop"); process.StandardInput.Flush(); }
+                Equal(process.WaitForExit(2500), true, "Toolbar watch stop");
+                Equal(process.ExitCode, 0, "Toolbar watch exit");
+                Equal(process.StandardOutput.ReadToEnd(), "", "No duplicate or trailing toolbar watch output");
+            } finally {
+                if (!process.HasExited) process.Kill();
+            }
+        }
+    }
     static int Run(string[] args)
     {
         if (args.Length == 1 && args[0] == "--find-filter-smoke") {
@@ -99,6 +168,29 @@ internal static class WheelNativeTests
             find.Route(false, true, true, true);
             using (var owner = Process.GetProcessById(Int32.Parse(args[1])))
                 OrCADWheelZoom.WatchFind(owner, find.Take);
+            return 0;
+        }
+        if (args.Length == 2 && args[0] == "--test-toolbar-watch") {
+            var states = new System.Collections.Generic.Queue<System.Collections.Generic.KeyValuePair<bool, OrCADWheelZoom.RECT>>();
+            states.Enqueue(new System.Collections.Generic.KeyValuePair<bool, OrCADWheelZoom.RECT>(true, new OrCADWheelZoom.RECT {L=100,T=100,R=900,B=800}));
+            states.Enqueue(new System.Collections.Generic.KeyValuePair<bool, OrCADWheelZoom.RECT>(true, new OrCADWheelZoom.RECT {L=100,T=100,R=900,B=800}));
+            states.Enqueue(new System.Collections.Generic.KeyValuePair<bool, OrCADWheelZoom.RECT>(false, new OrCADWheelZoom.RECT()));
+            states.Enqueue(new System.Collections.Generic.KeyValuePair<bool, OrCADWheelZoom.RECT>(true, new OrCADWheelZoom.RECT {L=-1660,T=130,R=-220,B=857}));
+            using (var owner = Process.GetProcessById(Int32.Parse(args[1])))
+                OrCADWheelZoom.WatchToolbar(owner,
+                    delegate(out OrCADWheelZoom.RECT r) {
+                        if (states.Count == 0) { r = new OrCADWheelZoom.RECT(); return false; }
+                        var next = states.Dequeue();
+                        r = next.Value;
+                        return next.Key;
+                    },
+                    delegate(Action onChange) {
+                        var t = new System.Windows.Forms.Timer();
+                        t.Interval = 40;
+                        t.Tick += delegate { onChange(); };
+                        t.Start();
+                        return t;
+                    });
             return 0;
         }
         if (args.Length == 3 && args[0] == "--test-pick") {
@@ -159,8 +251,11 @@ internal static class WheelNativeTests
                 + "-bit); no Capture commands or UI input.");
             return 0;
         }
+        CheckInputDiagnostics();
         CheckFindPipe(true);
         CheckFindPipe(false);
+        CheckToolbarWatchPipe(true);
+        CheckToolbarWatchPipe(false);
         var gestureFind = new OrCADWheelZoom.FindGesture();
         for (int bits = 0; bits < 32; bits++) {
             bool exact = OrCADWheelZoom.FindShortcut.ExactCtrl((bits & 1)!=0, (bits & 2)!=0,
@@ -240,6 +335,23 @@ internal static class WheelNativeTests
             area = work;
             Equal(OrCADWheelZoom.ClipToolbarArea(ref area,empty),false,"zero or non-overlapping toolbar area");
         }
+        Equal(OrCADWheelZoom.ToolbarAreaValid(new OrCADWheelZoom.RECT {L=0,T=0,R=200,B=260}),true,"minimum valid toolbar area");
+        Equal(OrCADWheelZoom.ToolbarAreaValid(new OrCADWheelZoom.RECT {L=0,T=0,R=199,B=260}),false,"toolbar area too narrow");
+        Equal(OrCADWheelZoom.ToolbarAreaValid(new OrCADWheelZoom.RECT {L=0,T=0,R=200,B=259}),false,"toolbar area too short");
+        Equal(OrCADWheelZoom.ToolbarAreaValid(new OrCADWheelZoom.RECT {L=300,T=300,R=100,B=100}),false,"inverted toolbar area");
+        var tracker = new OrCADWheelZoom.ToolbarAreaTracker();
+        OrCADWheelZoom.RECT tracked;
+        var rectA = new OrCADWheelZoom.RECT {L=100,T=100,R=900,B=800};
+        var rectB = new OrCADWheelZoom.RECT {L=-1660,T=130,R=-220,B=857};
+        Equal(tracker.Accept(false, rectA, out tracked),false,"tracker ignores unavailable initial area");
+        Equal(tracker.Accept(true, new OrCADWheelZoom.RECT {L=0,T=0,R=150,B=150}, out tracked),false,"tracker ignores undersized area");
+        Equal(tracker.Accept(true, rectA, out tracked),true,"tracker emits first valid area");
+        Equal(tracked,rectA,"tracker returns first valid rect");
+        Equal(tracker.Accept(true, rectA, out tracked),false,"tracker suppresses duplicate area");
+        Equal(tracker.Accept(false, rectB, out tracked),false,"tracker ignores minimized state");
+        Equal(tracker.Accept(true, rectA, out tracked),false,"tracker remembers last area across minimize");
+        Equal(tracker.Accept(true, rectB, out tracked),true,"tracker emits restored moved area");
+        Equal(tracked,rectB,"tracker returns moved secondary monitor rect");
         string navTitle = "\u7F51\u7EDC\u5BFC\u822A  \u00B7  NET_A";
         string findTitle = "\u6279\u91CF\u4F4D\u53F7\u5B9A\u4F4D \u00B7 OrCAD Quick Tools";
         Equal(OrCADWheelZoom.PopupTitleMatches(PopupKind.Toolbar,"OrCAD Quick Tools"),true,"toolbar title");
@@ -247,6 +359,12 @@ internal static class WheelNativeTests
         Equal(OrCADWheelZoom.PopupTitleMatches(PopupKind.Navigator,"OrCAD Quick Tools"),false,"navigator does not own toolbar");
         Equal(OrCADWheelZoom.PopupTitleMatches(PopupKind.Navigator,findTitle),false,"navigator does not own finder");
         Equal(OrCADWheelZoom.PopupTitleMatches(PopupKind.Finder,findTitle),true,"finder title");
+        string reviewTitle = "\u5168\u8BBE\u8BA1\u7F51\u7EDC\u68C0\u67E5 \u00B7 \u53EA\u8BFB";
+        Equal(OrCADWheelZoom.PopupTitleMatches(PopupKind.NetReview,reviewTitle),true,"network review title");
+        foreach (PopupKind other in new[] { PopupKind.Finder, PopupKind.Toolbar, PopupKind.Navigator })
+            Equal(OrCADWheelZoom.PopupTitleMatches(other,reviewTitle),false,"review cannot be owned as " + other);
+        foreach (string title in new[] {null,"",navTitle,findTitle,"OrCAD Quick Tools",reviewTitle+" ","X"+reviewTitle})
+            Equal(OrCADWheelZoom.PopupTitleMatches(PopupKind.NetReview,title),false,"network review requires exact title");
         foreach (string title in new string[] {null,"","OrCAD Quick Tools",navTitle,findTitle+" ", "X"+findTitle,
             "\u9009\u53D6\u540C\u7C7B\u5668\u4EF6 \u00B7 OrCAD Quick Tools"})
             Equal(OrCADWheelZoom.PopupTitleMatches(PopupKind.Finder,title),false,"finder requires exact title");

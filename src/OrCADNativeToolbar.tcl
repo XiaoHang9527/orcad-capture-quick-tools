@@ -117,7 +117,10 @@ proc ::QuickToolbar::Run {id args} {
     } reason]
     if {$failed} {::QuickPick::Cancel}
     set Running 0
-    if {$failed} {::OrCADQuickTools::Log "\u5DE5\u5177\u680F\u64CD\u4F5C\u5931\u8D25\u3002$reason"}
+    if {$failed} {
+        Trace $reason {ERROR toolbar command failed}
+        ::OrCADQuickTools::Log "\u5DE5\u5177\u680F\u64CD\u4F5C\u5931\u8D25\u3002$reason"
+    }
 }
 # Capture expects one Tcl command name per action, not a script with arguments.
 proc ::QuickToolbar::Bind {kind id} {
@@ -151,16 +154,11 @@ proc ::QuickToolbar::MakeRecords {dir} {
     }
     return $records
 }
-proc ::QuickToolbar::Trace {message} {
-    # One small log per Capture process. Do not log selections or design data.
-    set f ""
+proc ::QuickToolbar::Trace {message {safe ""}} {
     catch {
-        set path [::OrCADQuickTools::TempPath OrCADQuickTools-Toolbar-[pid].log]
-        set f [open $path a]
-        fconfigure $f -encoding utf-8
-        puts $f "[clock format [clock seconds] -format %T] [string range $message 0 400]"
+        set path [::OrCADQuickTools::TempPath OrCADQuickTools-Toolbar.log]
+        ::QuickLog::Write $path $message $safe
     }
-    if {$f ne ""} {catch {close $f}}
 }
 proc ::QuickToolbar::NativeId {} {
     variable Title
@@ -213,7 +211,7 @@ proc ::QuickToolbar::ShowPalette {{attempt 0} {ticket {}}} {
     } reason]} {
         set State failed
         catch {::QuickPalette::Hide}
-        Trace "palette error: $reason"
+        Trace "palette error: $reason" {ERROR toolbar palette failed}
         ::OrCADQuickTools::Log "\u5FEB\u6377\u5DE5\u5177\u680F\u6253\u5F00\u5931\u8D25\u3002$reason"
         return 0
     }
@@ -257,6 +255,7 @@ proc ::QuickToolbar::ApplyToggle {ticket} {
     }
     set old $Enabled
     if {[catch {::QuickPreferences::Write $Preference $requested} reason]} {
+        Trace $reason {ERROR toolbar preference write failed}
         ::OrCADQuickTools::Log "\u5DE5\u5177\u680F\u8BBE\u7F6E\u672A\u4FDD\u5B58\u3002$reason"
         return
     }
@@ -265,7 +264,7 @@ proc ::QuickToolbar::ApplyToggle {ticket} {
     if {$Pending ne ""} {after cancel $Pending; set Pending ""}
     if {$State eq "loaded" && [NativeId]} {
         if {[catch {Menu "View::Toolbar::$Title"} reason]} {
-            Trace "native toggle error: $reason"
+            Trace "native toggle error: $reason" {ERROR native toolbar toggle failed}
             ::OrCADQuickTools::Log "\u8BF7\u4ECE View > Toolbar > $Title \u5207\u6362\u3002$reason"
         }
     } elseif {$State eq "idle"} {
@@ -287,6 +286,7 @@ proc ::QuickToolbar::Initialize {} {
     set Ready 1
     if {[file isfile $Preference]} {
         if {[catch {set value [string trim [::QuickPreferences::Read $Preference]]} reason]} {
+            Trace $reason {WARN toolbar preference read failed}
             puts "\u5DE5\u5177\u680F\u914D\u7F6E\u8BFB\u53D6\u5931\u8D25\u3002$reason"
         } elseif {$value eq "0" || $value eq "1"} {set Enabled $value}
     }

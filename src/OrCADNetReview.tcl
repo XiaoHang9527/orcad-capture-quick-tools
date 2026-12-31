@@ -76,14 +76,61 @@ proc ::NetReview::Groups {flat} {
     if {![llength $groups]} {error "\u6CA1\u6709\u53EF\u6838\u5B9E\u7684\u7F51\u7EDC\u5B9E\u4F8B\u3002"}
     return $groups
 }
+# A placement belongs to a schematic page, independently of connectivity.
+# Keep buses and unassigned names in this check without counting them as pins.
+proc ::NetReview::PageSymbols {page} {
+    return [::QuickToolsDbo::Objects $page NewOffPageConnectorsIter NextOffPageConnector delete_DboPageOffPageConnectorsIter]
+}
+proc ::NetReview::DuplicateGroups {symbols} {
+    foreach c $symbols {
+        foreach {type page id rawName} $c break
+        set name [string toupper [string trim $rawName]]
+        if {$name eq "" || $id eq "" || $id eq "0"} {continue}
+        set identity [list $page $id]
+        if {[info exists seen($identity)]} {continue}
+        set seen($identity) 1
+        set key [list $page $name]
+        lappend groups($key) $c
+    }
+    set result {}
+    foreach key [array names groups] {
+        if {[llength $groups($key)]>1} {
+            lappend result [lsort -dictionary -index 2 $groups($key)]
+        }
+    }
+    return $result
+}
+proc ::NetReview::DuplicateIssues {symbols} {
+    set rows {}
+    foreach members [DuplicateGroups $symbols] {
+        set n [llength $members]; set i 0
+        foreach c $members {
+            set fields [list "\u540C\u9875\u91CD\u540D" [lindex $c 3] "\u2014" [lindex $c 1 1] "" "" "\u540C\u540D\u7B26\u53F7 [incr i]/$n"]
+            lappend rows [list duplicate $fields $c $members]
+        }
+    }
+    return $rows
+}
+proc ::NetReview::CheckDuplicates {owner target members} {
+    set page [lindex [::QuickParts::Current $owner] 1]
+    foreach pair [::QuickParts::Pages $page all] {
+        if {[lindex $pair 0] ne [lindex $target 1]} {continue}
+        set p [lindex $pair 1]; set symbols {}
+        foreach obj [PageSymbols $p] {lappend symbols [Connector $p $obj]}
+        if {[lsearch -exact [DuplicateGroups $symbols] $members]>=0 && [lsearch -exact $members $target]>=0} {return}
+        break
+    }
+    error "\u540C\u9875\u8DE8\u9875\u7B26\u5DF2\u6539\u53D8\uFF0C\u8BF7\u91CD\u65B0\u68C0\u67E5\u3002"
+}
 proc ::NetReview::Index {page cacheName} {
     upvar 1 $cacheName cache
-    set cache(bus) 0; set cache(off) {}
+    set cache(bus) 0; set cache(off) {}; set cache(symbols) {}
     foreach pair [::QuickParts::Pages $page all] {
         set p [lindex $pair 1]
         ::QuickNetData::Page $p cache 1
-        foreach obj [::QuickToolsDbo::Objects $p NewOffPageConnectorsIter NextOffPageConnector delete_DboPageOffPageConnectorsIter] {
+        foreach obj [PageSymbols $p] {
             set c [Connector $p $obj]
+            lappend cache(symbols) $c
             set net [::QuickNetData::Optional $obj GetNet]
             if {![::QuickToolsDbo::Null $net]} {
                 if {[info exists ::DboBaseObject_NET_BUS] && [DboBaseObject_GetObjectType $net]==$::DboBaseObject_NET_BUS} {
@@ -176,11 +223,11 @@ proc ::NetReview::Analyze {net} {
     } elseif {[Single $net]} {
         set label "\u5355\u5F15\u811A"
         if {$global} {set label "\u5168\u5C40\u5355\u5F15\u811A"}
-        set detail "\u6574\u4E2A\u7269\u7406\u7F51\u7EDC\u53EA\u8FDE\u63A5 1 \u4E2A\u5668\u4EF6\u5F15\u811A\uFF0C\u8BF7\u786E\u8BA4\u662F\u5426\u6709\u610F\u4FDD\u7559\u3002"
-        if {[lindex $pins 0 4 0] eq "object"} {append detail " \u7F3A\u5C11\u5F15\u811A\u53F7\uFF0C\u6309\u5F15\u811A\u5BF9\u8C61\u6838\u5BF9\u3002"}
+        set detail "\u4EC5\u63A5 1 \u4E2A\u5F15\u811A"
+        if {[lindex $pins 0 4 0] eq "object"} {append detail "\uFF08\u672A\u7F16\u53F7\uFF09"}
         lappend issues [Record single $label $net $detail [lindex $pins 0]]
     } elseif {[llength $pins]==1 && [lindex $pins 0 3]} {
-        lappend issues [Record nc "\u6709\u4E0D\u8FDE\u63A5\u6807\u8BB0" $net "\u552F\u4E00\u5F15\u811A\u6807\u8BB0\u4E86 No Connect\uFF0C\u5355\u72EC\u5217\u51FA\u4F9B\u6838\u5BF9\u3002" [lindex $pins 0]]
+        lappend issues [Record nc "\u4E0D\u8FDE\u63A5" $net "\u552F\u4E00\u5F15\u811A\u6807\u6709 NC" [lindex $pins 0]]
     } elseif {[llength $pins]>1} {
         set functional {}; set test {}
         foreach p $pins {
@@ -189,14 +236,14 @@ proc ::NetReview::Analyze {net} {
         if {[llength $test] && [llength $functional]<=1} {
             set p [lindex $functional 0]
             if {![llength $p]} {set p [lindex $test 0]}
-            lappend issues [Record test "\u6D4B\u8BD5\u70B9" $net "\u542B [llength $test] \u4E2A\u6D4B\u8BD5\u70B9\u5F15\u811A\uFF0C\u5176\u4ED6\u5668\u4EF6\u5F15\u811A [llength $functional] \u4E2A\u3002\u8BF7\u6838\u5BF9\u7528\u9014\u3002" $p]
+            lappend issues [Record test "\u6D4B\u8BD5\u70B9" $net "\u6D4B\u8BD5\u70B9 [llength $test]\uFF0C\u5176\u4ED6\u5F15\u811A [llength $functional]" $p]
         }
     } elseif {[llength $off]} {
-        lappend issues [Record empty "\u65E0\u5668\u4EF6\u5F15\u811A" $net "\u6709\u8DE8\u9875\u7B26\uFF0C\u672A\u53D1\u73B0\u5668\u4EF6\u5F15\u811A\u3002" {} [lindex $off 0]]
+        lappend issues [Record empty "\u65E0\u5F15\u811A" $net "\u8DE8\u9875\u7B26\u672A\u63A5\u5F15\u811A" {} [lindex $off 0]]
     }
     foreach c $off {set pages([lindex $c 1]) 1}
     if {[llength $off] && [array size pages]==1 && ![llength $notes]} {
-        lappend issues [Record cross "\u8DE8\u9875\u5F85\u6838" $net "\u8DE8\u9875\u7B26\u4EC5\u89C1\u4E8E\u4E00\u4E2A\u9875\u9762\u3002\u5168\u5C40\u8FDE\u63A5\u6216\u9884\u7559\u63A5\u53E3\u4E5F\u53EF\u80FD\u51FA\u73B0\u6B64\u60C5\u51B5\u3002" {} [lindex $off 0]]
+        lappend issues [Record cross "\u8DE8\u9875\u5F85\u6838" $net "\u4EC5\u672C\u9875\u6709\u8DE8\u9875\u7B26" {} [lindex $off 0]]
     }
     return $issues
 }
@@ -235,7 +282,7 @@ proc ::NetReview::Spelling {nets} {
             if {$other ne ""} {break}
         }
         if {$other ne ""} {
-            lappend issues [Record name "\u8FD1\u4F3C\u7F51\u540D" $net "\u4E0E $other \u62FC\u5199\u63A5\u8FD1\u3002\u8BF7\u6838\u5BF9\u540D\u79F0\uFF0C\u8FDE\u63A5\u6570\u6309\u5404\u81EA\u7684\u7269\u7406\u7F51\u7EDC\u8BA1\u7B97\u3002" [Candidate $net]]
+            lappend issues [Record name "\u8FD1\u4F3C\u7F51\u540D" $net "\u8FD1\u4F3C $other" [Candidate $net]]
         }
     }
     return $issues
@@ -261,12 +308,13 @@ proc ::NetReview::Collect {owner} {
         if {[info exists accounted($c)]} {continue}
         incr unresolved
         set empty [list "" [lindex $c 3] 0 {} [list $c] {}]
-        lappend issues [Record orphan "\u8DE8\u9875\u672A\u5F52\u5C5E" $empty "\u672A\u5728\u7269\u7406\u7F51\u7EDC\u4E2D\u627E\u5230\u8BE5\u7B26\u53F7\uFF0C\u8BF7\u6838\u5BF9\u8FDE\u63A5\u70B9\u548C\u7F51\u7EDC\u7C7B\u578B\u3002" {} $c]
+        lappend issues [Record orphan "\u672A\u5F52\u5C5E" $empty "\u672A\u5339\u914D\u7269\u7406\u7F51\u7EDC" {} $c]
     }
     if {!$read} {
         incr unresolved
         lappend issues [Record incomplete "\u672A\u8BFB\u5230\u5F15\u811A" [list "" "" 0 {} {} {}] "\u672A\u53D1\u73B0\u53EF\u6838\u5B9E\u7684\u7269\u7406\u7AEF\u70B9\u3002\u8BF7\u68C0\u67E5\u8BBE\u8BA1\u8FDE\u63A5\u548C Capture \u8FD4\u56DE\u72B6\u6001\u3002"]
     }
+    foreach issue [DuplicateIssues $cache(symbols)] {lappend issues $issue}
     foreach issue [Spelling $all] {lappend issues $issue}
     if {[lindex [::QuickParts::Current $owner] 1] ne $page} {error "\u6D3B\u52A8\u9875\u5DF2\u66F4\u6539\uFF0C\u8BF7\u91CD\u65B0\u68C0\u67E5\u3002"}
     return [list $count [lsort -dictionary -index 1 $issues] $unresolved $cache(bus)]
@@ -294,7 +342,11 @@ proc ::NetReview::CheckProof {owner snapshot} {
 proc ::NetReview::Locate {owner item} {
     foreach {kind fields target snapshot} $item break
     if {![llength $target]} {error "\u672A\u53D6\u5F97\u53EF\u9009\u4E2D\u7684\u9875\u9762\u5BF9\u8C61\uFF0C\u8BF7\u6309\u7F51\u7EDC\u540D\u6838\u5BF9\u3002"}
-    CheckProof $owner $snapshot
+    if {$kind eq "duplicate"} {
+        CheckDuplicates $owner $target $snapshot
+    } else {
+        CheckProof $owner $snapshot
+    }
     foreach {type key id ref no} $target break
     if {$type eq "part"} {
         set msg [::QuickParts::SelectRows $owner [list [list $key $id $ref]]]
@@ -315,12 +367,16 @@ proc ::NetReview::Locate {owner item} {
         error $reason
     }
     catch {ZoomSelection}
-    return "\u5DF2\u5B9A\u4F4D\u5230 [lindex $key 1] \u7684\u8DE8\u9875\u7B26 $ref\u3002"
+    set message "\u5DF2\u5B9A\u4F4D\u5230 [lindex $key 1] \u7684\u8DE8\u9875\u7B26 $ref"
+    if {$kind eq "duplicate"} {append message " \u00B7 [lindex $fields end]"}
+    return $message
 }
 proc ::NetReview::Refresh {args} {
     variable w; variable issues; variable visible; variable ignored
     variable mode; variable text; variable count; variable unverified
     if {![winfo exists $w.table]} {return}
+    variable pressed
+    set pressed -1
     set visible {}; set cells {}; set n -1
     set query [string tolower [string trim $text]]
     foreach item $issues {
@@ -333,12 +389,16 @@ proc ::NetReview::Refresh {args} {
         lappend visible $n
         lappend cells $fields
     }
-    $w.top.summary configure -text "\u68C0\u67E5 $count \u4E2A\u7269\u7406\u7F51\u7EDC \u00B7 \u663E\u793A [llength $cells] / [llength $issues] \u9879 \u00B7 \u672A\u6838\u5B9E $unverified \u00B7 \u5DF2\u5FFD\u7565 [array size ignored] \u00B7 \u603B\u7EBF\u8DE8\u9875\u7B26 $::NetReview::buses"
+    set summary "\u7269\u7406\u7F51\u7EDC $count \u00B7 \u663E\u793A [llength $cells] / [llength $issues] \u9879"
+    if {$unverified} {append summary " \u00B7 \u672A\u6838\u5B9E $unverified"}
+    if {[array size ignored]} {append summary " \u00B7 \u5DF2\u5FFD\u7565 [array size ignored]"}
+    if {$::NetReview::buses} {append summary " \u00B7 \u603B\u7EBF\u8DE8\u9875\u7B26 $::NetReview::buses"}
+    $w.top.summary configure -text $summary
     $w.bar.restore configure -state [expr {[array size ignored] ? "normal" : "disabled"}]
     foreach b {hide export} {$w.bar.$b configure -state [expr {[llength $cells] ? "normal" : "disabled"}]}
     ::QuickTable::SetRows $w.table $cells
     if {![llength $cells]} {
-        ::QuickTable::Status $w "\u5F53\u524D\u6761\u4EF6\u4E0B\u6CA1\u6709\u53EF\u663E\u793A\u7684\u9879\u76EE\u3002\u68C0\u67E5\u4EC5\u4F9B\u590D\u6838\uFF0C\u4ECD\u9700\u6267\u884C\u6B63\u5F0F DRC\u3002"
+        ::QuickTable::Status $w "\u5F53\u524D\u65E0\u5339\u914D\u9879\uFF0C\u4ECD\u9700\u6267\u884C DRC\u3002"
     }
 }
 proc ::NetReview::At {i} {
@@ -351,12 +411,34 @@ proc ::NetReview::Detail {i} {
     set fields [lindex [At $i] 1]
     ::QuickTable::Status $w "[lindex $fields 1]   \u00B7   [lindex $fields end]"
 }
+# Keep the first press's selection when a partially visible row scrolls.
+# Reuse already painted rows, including when the detail callback is active.
+proc ::NetReview::Click {y open} {
+    variable w; variable busy; variable pressed
+    if {$busy} {return}
+    set table $w.table
+    if {$open} {
+        if {[info exists pressed] && $pressed >= 0 && $pressed == [::QuickTable::Index $table]} {
+            set pressed -1
+            ::QuickTable::Activate $table
+        }
+        return
+    }
+    set pressed -1
+    set i [expr {$::QuickTable::data($table,top)+$y/$::QuickTable::data($table,line)}]
+    if {$y < 0 || ![llength [At $i]]} {return}
+    focus $table.body
+    set pressed $i
+    if {$i == [::QuickTable::Index $table]} {Detail $i} else {::QuickTable::Select $table $i}
+}
 proc ::NetReview::Jump {i} {
     variable w; variable token; variable busy
-    if {$busy} {return}
+    if {$busy || ![llength [set item [At $i]]]} {return}
+    set windowId [winfo id $w]
     set busy 1
-    set failed [catch {Locate $token [At $i]} message]
+    set failed [catch {Locate $token $item} message]
     set busy 0
+    if {![winfo exists $w] || [winfo id $w] ne $windowId} {return}
     ::QuickTable::Status $w $message $failed
     ::QuickTable::KeepVisible $w
 }
@@ -417,29 +499,38 @@ proc ::NetReview::Build {} {
     ::QuickTable::Window $w "\u5168\u8BBE\u8BA1\u7F51\u7EDC\u68C0\u67E5 \u00B7 \u53EA\u8BFB"
     set token $current
     set t $w.top
+    $t configure -padx 9 -pady 5
+    $w.bar configure -padx 6 -pady 4
+    $w.status configure -padx 9 -pady 3
     frame $t.head -bg white
     pack $t.head -fill x
     pack [::QuickTable::Button $t.head.scan "\u91CD\u65B0\u68C0\u67E5" ::NetReview::Scan 1] -side right
-    pack [::QuickTable::Label $t.head.label "\u7F51\u7EDC\u68C0\u67E5" 1] -side left
-    pack [::QuickTable::Label $t.head.search "\u641C\u7D22"] -side left -padx {16 5}
+    pack [::QuickTable::Label $t.head.search "\u641C\u7D22"] -side left -padx {1 6}
     entry $t.head.query -textvariable ::NetReview::text -font $::QuickTable::face -width 14 -relief flat \
         -highlightthickness 1 -highlightcolor #155aa9 -highlightbackground #bcd2e6
     pack $t.head.query -side left -expand 1 -fill x -padx {0 10} -ipady 3
     frame $t.kinds -bg white
-    pack $t.kinds -fill x -pady 7
+    pack $t.kinds -fill x -pady 4
     set i 0
-    foreach {key label} [list all "\u5168\u90E8" single "\u5355\u5F15\u811A" test "\u6D4B\u8BD5\u70B9" {cross empty orphan} "\u8DE8\u9875" name "\u8FD1\u4F3C\u7F51\u540D" {incomplete orphan} "\u672A\u6838\u5B9E" nc "\u4E0D\u8FDE\u63A5"] {
+    foreach {key label} [list all "\u5168\u90E8" single "\u5355\u5F15\u811A" test "\u6D4B\u8BD5\u70B9" {cross empty orphan duplicate} "\u8DE8\u9875" name "\u8FD1\u4F3C\u7F51\u540D" {incomplete orphan} "\u672A\u6838\u5B9E" nc "\u4E0D\u8FDE\u63A5" duplicate "\u540C\u9875\u91CD\u540D"] {
         radiobutton $t.kinds.k$i -text $label -variable ::NetReview::mode -value $key -indicatoron 0 \
             -relief flat -bd 0 -font $::QuickTable::face -bg #f1f5fa -fg #15395e -selectcolor #cfe6ff \
-            -padx 9 -pady 4 -cursor hand2 -command ::NetReview::Refresh
+            -padx 7 -pady 2 -cursor hand2 -command ::NetReview::Refresh
         pack $t.kinds.k$i -side left -padx 1
         incr i
     }
     pack [::QuickTable::Label $t.summary "" 1] -fill x
-    set cols [list [list "\u7C7B\u578B" 14] [list "\u7F51\u7EDC" 18 2] [list "\u5F15\u811A\u6570" 8] [list "\u9875\u9762" 13 1] \
-        [list "\u4F4D\u53F7" 10] [list "\u5F15\u811A" 7] [list "\u6838\u5BF9\u8BF4\u660E" 20 3]]
+    set cols [list [list "\u7C7B\u578B" 11] [list "\u7F51\u7EDC" 16 3] [list "\u5F15\u811A\u6570" 8] [list "\u9875\u9762" 11 2] \
+        [list "\u4F4D\u53F7" 8] [list "\u5F15\u811A" 6] [list "\u6838\u5BF9\u8BF4\u660E" 17 1]]
     ::QuickTable::Create $w.table $cols ::NetReview::Jump ::NetReview::Detail
-    pack $w.table -fill both -expand 1 -padx 12
+    set ::QuickTable::data($w.table,line) [expr {[font metrics $::QuickTable::face -linespace]+6}]
+    $w.table.head configure -height $::QuickTable::data($w.table,line)
+    # Size the initial panel for six full rows at the actual Tk font scale.
+    $w.table.body configure -height [expr {6*$::QuickTable::data($w.table,line)}]
+    grid remove $w.table.x
+    bind $w.table.body <Button-1> {::NetReview::Click %y 0}
+    bind $w.table.body <Double-Button-1> {::NetReview::Click %y 1}
+    pack $w.table -fill both -expand 1 -padx 8
     pack [::QuickTable::Button $w.bar.jump "\u5B9A\u4F4D" [list ::QuickTable::Activate $w.table] 1] -side left -padx 3
     pack [::QuickTable::Button $w.bar.hide "\u672C\u6B21\u5FFD\u7565" {::NetReview::Ignore 0}] -side left -padx 3
     pack [::QuickTable::Button $w.bar.restore "\u6062\u590D\u5168\u90E8" {::NetReview::Ignore 1}] -side left -padx 3
@@ -447,7 +538,8 @@ proc ::NetReview::Build {} {
     bind $w <Control-f> [list focus $t.head.query]
     bind $w <Destroy> +[list ::NetReview::Dispose %W]
     trace add variable ::NetReview::text write ::NetReview::Refresh
-    ::QuickTable::Show $w 105 30
+    foreach b [concat [winfo children $w.bar] [list $t.head.scan]] {$b configure -padx 7 -pady 2}
+    ::QuickTable::Show $w 84 requested right 0 netreview
     Scan
 }
 proc ::NetReview::Open {args} {
